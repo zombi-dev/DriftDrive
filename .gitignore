@@ -1,0 +1,7 @@
+/.directory
+/build/
+/dist/
+/packaging/aur/*.pkg.tar.*
+/packaging/aur/*.tar.gz
+__pycache__/
+*.pyc
