@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Drift Drive
+Comment=Stream, sync and back up Google Drive files
+Exec=drift-drive
+Icon=io.github.zombi_dev.DriftDrive
+Type=Application
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=Cloud;Drive;Files;Sync;Backup;
+StartupNotify=true

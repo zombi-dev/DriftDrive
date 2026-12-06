@@ -159,7 +159,7 @@ class Rclone:
                     if process.returncode:
                         raise RuntimeError("Google sign-in failed. Check the browser and try again.")
                     step = json.loads(output)
-                elif name == "config_team_drive":
+                elif name == "config_change_team_drive":
                     step = self.query(argv + ["--continue", "--state", step["State"], "--result", "false"],
                                       command)
                 else:
@@ -297,7 +297,7 @@ class Stream:
         options = ["--cache-dir", str(cache), "--vfs-cache-mode", "full", "--vfs-write-back", "2s",
                    "--vfs-cache-max-size", f"{engine.store.cache_gib}G", "--vfs-cache-max-age", "168h",
                    "--dir-cache-time", "5m", "--poll-interval", "30s", "--log-level", "INFO",
-                   "--rc", "--rc-addr", f"unix://{self.socket_path}", "--rc-no-auth",
+                   "--rc", "--rc-addr", f"unix://{self.socket_path}", "--rc-no-auth", "--umask", "077",
                    "--drive-export-formats", "link.desktop", "--drive-use-trash",
                    *engine.drive_flags(drive)]
         if drive == "shared-with-me":
@@ -355,8 +355,8 @@ class Stream:
             if self.ready:
                 stats = self.stats()
                 disk = stats.get("diskCache", {})
-                if disk.get("uploadsQueued") or disk.get("uploadsInProgress") or disk.get("inUse"):
-                    raise RuntimeError("Close open files and wait for their uploads before stopping.")
+                if disk.get("uploadsQueued") or disk.get("uploadsInProgress"):
+                    raise RuntimeError("Wait for the streaming uploads to finish before stopping.")
             self.stopping = True
             self.command.stop()
 

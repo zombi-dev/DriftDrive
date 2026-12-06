@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.zombi_dev.DriftDrive</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Drift Drive</name>
+  <summary>Stream and sync Google Drive on Linux</summary>
+  <developer id="io.github.zombi_dev">
+    <name>Drift Drive contributors</name>
+  </developer>
+  <description>
+    <p>Drift Drive connects Google Drive to your Linux desktop. Stream files in
+    your file manager, mirror selected locations for offline editing, and schedule
+    local folder backups. It supports multiple connections and shared drives.</p>
+    <p>Setup requires a Google Desktop OAuth client. Sandboxed builds stream
+    through a password-protected WebDAV connection to your file manager.</p>
+  </description>
+  <launchable type="desktop-id">io.github.zombi_dev.DriftDrive.desktop</launchable>
+  <url type="homepage">https://github.com/zombi-dev/DriftDrive</url>
+  <url type="bugtracker">https://github.com/zombi-dev/DriftDrive/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-06" type="development">
+      <description><p>Preview of Drive streaming, mirroring and folder backups on Linux.</p></description>
+    </release>
+  </releases>
+</component>
