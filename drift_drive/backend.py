@@ -17,39 +17,13 @@ from threading import Lock, Thread
 from urllib.parse import urlencode
 
 from .model import overlaps, remote_path
+from .oauth import DRIVE_SCOPE, PHOTOS_SCOPES, account_profile, authorize, load_client
 
 
 MIN_RCLONE = (1, 76)
-OAUTH_LINK = re.compile(r"(?:^|\s)(http://127\.0\.0\.1:53682/auth\?state=[A-Za-z0-9_-]+)\s*$")
 DAV_PORT = re.compile(r"https?://127\.0\.0\.1:(\d+)")
 LIMITED_EXTENSIONS = ("jpg,jpeg,png,webp,gif,heic,heif,tif,tiff,avif,dng,mp4,mov,m4v,avi,"
                       "mkv,webm,mts,m2ts,3gp,mpg,mpeg")
-
-
-def authorize_link(line):
-    match = OAUTH_LINK.search(line)
-    return match.group(1) if match else None
-
-
-def oauth_config(path, service):
-    if service not in {"drive", "googlephotos"}:
-        raise ValueError("Unknown Google service.")
-    with Path(path).open("rb") as file:
-        contents = file.read(65537)
-    if len(contents) > 65536:
-        raise ValueError("Choose the Google Desktop app credentials JSON.")
-    try:
-        installed = json.loads(contents)["installed"]
-        client_id, client_secret = installed["client_id"], installed["client_secret"]
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+\.apps\.googleusercontent\.com", client_id):
-            raise ValueError
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+", client_secret):
-            raise ValueError
-    except (KeyError, ValueError, TypeError) as exc:
-        raise ValueError("Choose a valid Google OAuth client JSON for a Desktop app.") from exc
-    scope = "scope = drive\n" if service == "drive" else ""
-    return (f"[{service}]\ntype = {service}\nclient_id = {client_id}\n"
-            f"client_secret = {client_secret}\n{scope}")
 
 
 def drive_url(email="", file_id=""):
@@ -123,56 +97,28 @@ class Rclone:
             raise RuntimeError(next(iter(reversed(errors.splitlines())), "rclone failed.")[:420])
         return json.loads(output) if output.strip() else None
 
-    def authenticate(self, account_id, credentials, command, browser, service="drive"):
+    def authenticate(self, account, credentials, command, browser, photos=False):
         self.check()
-        photos = service == "googlephotos"
-        path = self.store.remote_config(account_id, photos)
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=path.parent, prefix=".signin-") as directory:
-            pending = Path(directory) / path.name
-            self.store.write_private(pending, oauth_config(credentials, service))
-            argv = self.argv(account_id, "config", "update", service, "config_auth_no_browser=true",
-                             "--non-interactive", photos=photos, config=pending)
-            step = self.query(argv, command)
-            for _ in range(6):
-                if not step["State"]:
-                    break
-                if step.get("Error"):
-                    raise RuntimeError("Google sign-in failed. Check the API and OAuth client settings.")
-                name = step.get("Option", {}).get("Name")
-                if name == "config_is_local":
-                    process = command.start(
-                        argv + ["--continue", "--state", step["State"], "--result", "true"],
-                        self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                    try:
-                        for line in process.stderr:
-                            link = authorize_link(line)
-                            if link:
-                                browser(link)
-                        output, _ = process.communicate()
-                    finally:
-                        if process.poll() is None:
-                            process.kill()
-                            process.wait()
-                    if command.cancelled:
-                        raise Cancelled("Sign-in stopped.")
-                    if process.returncode:
-                        raise RuntimeError("Google sign-in failed. Check the browser and try again.")
-                    step = json.loads(output)
-                elif name == "config_change_team_drive":
-                    step = self.query(argv + ["--continue", "--state", step["State"], "--result", "false"],
-                                      command)
-                else:
-                    raise RuntimeError("The installed rclone returned an unexpected sign-in step.")
-            else:
-                raise RuntimeError("Google sign-in did not finish.")
-            if step.get("Error") or not re.search(r"(?m)^token\s*=\s*\{", pending.read_text()):
-                raise RuntimeError("Google sign-in did not return a usable token.")
-            user = ({} if photos else self.query(
-                self.argv(account_id, "config", "userinfo", "drive:", "--json", config=pending), command))
-            pending.chmod(0o600)
-            os.replace(pending, path)
-            return user
+        client = load_client(credentials)
+        service = "googlephotos" if photos else "drive"
+        scopes = PHOTOS_SCOPES if photos else (DRIVE_SCOPE,)
+        try:
+            token = authorize(client, scopes, browser, lambda: command.cancelled)
+            user = account_profile(token, photos)
+        except InterruptedError as exc:
+            raise Cancelled("Sign-in stopped.") from exc
+        if photos and (not user.get("email_verified")
+                       or user.get("email", "").casefold() != account.email.casefold()):
+            raise RuntimeError("Choose the same Google account for Drive and Photos.")
+        if not photos and account.email and user.get("emailAddress", "").casefold() != account.email.casefold():
+            raise RuntimeError("Choose the Google account already connected to this Drive.")
+        if command.cancelled:
+            raise Cancelled("Sign-in stopped.")
+        path = self.store.remote_config(account.id, photos)
+        scope = "scope = drive\n" if not photos else ""
+        self.store.write_private(path, f"[{service}]\ntype = {service}\nclient_id = {client.identifier}\n"
+                                 f"client_secret = {client.secret}\n{scope}token = {json.dumps(token)}\n")
+        return user
 
     def details(self, account_id, command):
         drives = self.query(self.argv(account_id, "backend", "drives", "drive:"), command) or []

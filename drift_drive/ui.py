@@ -10,8 +10,7 @@ from . import APP_ID, VERSION
 from .backend import Cancelled, drive_url
 from .model import Account, FolderTask
 
-SETUP_URL = "https://rclone.org/drive/#making-your-own-client-id"
-PHOTOS_URL = "https://rclone.org/googlephotos/#making-your-own-client-id"
+CLIENT_SETTINGS = Path(__file__).resolve().parents[1] / "oauth-client.json"
 TYPES = {
     "mirror": "Two-way mirror",
     "backup": "Drive backup",
@@ -194,7 +193,7 @@ class Window(Adw.ApplicationWindow):
                 connect.add_css_class("account-current")
             connect.connect("clicked", lambda _, item=account: self.choose_account(item))
             self.sidebar.append(connect)
-        self.sidebar.append(button("Connect a Drive", self.start_setup))
+        self.sidebar.append(button("Sign in with Google", self.sign_in))
 
         account = self.active()
         if not account:
@@ -203,7 +202,7 @@ class Window(Adw.ApplicationWindow):
                                                "or back up folders from this computer.",
                                    icon_name=APP_ID)
             empty.set_vexpand(True)
-            empty.set_child(button("Connect a Drive", self.start_setup, "suggested-action"))
+            empty.set_child(button("Sign in with Google", self.sign_in, "suggested-action"))
             self.content.append(empty)
             return
         workspace = box(spacing=16, hexpand=True, vexpand=True)
@@ -308,6 +307,7 @@ class Window(Adw.ApplicationWindow):
                           lambda w, _: self.set_account(account, "auto_stream", w.get_active()))
         account_group.add(automatic)
         account_group.add(row("Remove this connection", "Local files and Drive data stay in place.",
+                              button("Sign in again", lambda: self.sign_in(account)),
                               button("Disconnect", lambda: self.disconnect(account), "destructive-action")))
         panel.append(account_group)
         return panel
@@ -406,23 +406,18 @@ class Window(Adw.ApplicationWindow):
         else:
             picker.open(self, None, selected)
 
-    def start_setup(self, account=None, photos=False, then=None):
-        link = Gtk.LinkButton(uri=PHOTOS_URL if photos else SETUP_URL,
-                              label="How to create a Google Desktop OAuth client")
-        body = "Choose the Desktop app credentials JSON, then sign in to Google in your browser."
-        if photos:
-            body += " Enable the Google Photos Library API in that project first."
-        self.confirm("Connect Google Photos" if photos else "Connect Google Drive", body,
-                     "Choose OAuth JSON",
-                     lambda: self.choose_file("Select Google Desktop OAuth credentials",
-                                              lambda path: self.sign_in(path, account, photos, then)),
-                     extra=link)
-
-    def sign_in(self, path, account, photos, then):
-        if ("signin", "google") in self.runtime.operations:
+    def sign_in(self, account=None, photos=False, then=None):
+        if any(key[0] == "signin" for key in self.runtime.operations):
             self.toast("Finish the current Google sign-in first.")
             return
+        if account and not photos and self.runtime.account_busy(account):
+            self.toast("Stop this account’s streams and transfers before signing in again.")
+            return
+        if not CLIENT_SETTINGS.is_file():
+            self.toast("This build is awaiting Drift Drive’s Google sign-in registration.")
+            return
         item = account or Account(label="Google Drive")
+        signin = ("signin", item.id)
         waiting = Adw.AlertDialog(heading="Waiting for Google",
                                   body="Complete the sign-in window in your browser.")
         launch = Gtk.LinkButton(label="Open sign-in in browser", visible=False)
@@ -431,7 +426,7 @@ class Window(Adw.ApplicationWindow):
         waiting.set_close_response("cancel")
 
         def cancel(*_):
-            if command := self.runtime.operations.get(("signin", "google")):
+            if command := self.runtime.operations.get(signin):
                 command.stop()
 
         def browser(uri):
@@ -449,7 +444,7 @@ class Window(Adw.ApplicationWindow):
                     self.toast(str(error))
                     self.runtime.emit(item.id, str(error))
                 return
-            if not photos:
+            if not photos and account is None:
                 item.email = next((user.get(key) for key in ("email", "emailAddress", "Email") if user.get(key)), "")
                 item.label = next((user.get(key) for key in ("name", "displayName", "Name") if user.get(key)),
                                   item.email or "Google Drive")
@@ -460,14 +455,16 @@ class Window(Adw.ApplicationWindow):
                     self.store.remote_config(item.id).unlink(missing_ok=True)
                     return
                 self.runtime.refresh_account(item)
+            elif not photos:
+                self.runtime.refresh_account(item)
             self.toast("Google Photos connected." if photos else "Drive connected.")
             if then:
                 then()
 
         waiting.connect("response", cancel)
-        self.runtime.background(("signin", "google"),
+        self.runtime.background(signin,
                                 lambda cmd: self.runtime.engine.authenticate(
-                                    item.id, path, cmd, browser, "googlephotos" if photos else "drive"),
+                                    item, CLIENT_SETTINGS, cmd, browser, photos),
                                 finished)
         waiting.present(self)
 
@@ -527,7 +524,7 @@ class Window(Adw.ApplicationWindow):
                     self.toast("Enter an album name without slashes.")
                     return
                 if not self.store.remote_config(account.id, photos=True).exists():
-                    self.start_setup(account, photos=True, then=lambda: self.add_job(account, initial="photos"))
+                    self.sign_in(account, photos=True, then=lambda: self.add_job(account, initial="photos"))
                     return
             try:
                 job = FolderTask(account.id, mode, local_path, cloud_path,

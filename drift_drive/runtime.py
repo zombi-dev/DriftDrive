@@ -69,7 +69,7 @@ class Runtime:
         if ("sync", job.id) in self.operations:
             return False
         account = next((item for item in self.store.accounts if item.id == job.account), None)
-        if not account or account.paused or not job.enabled:
+        if not account or account.paused or not job.enabled or ("signin", account.id) in self.operations:
             return False
         if any(("sync", other.id) in self.operations
                for other in self.store.tasks if other.account == job.account):
@@ -169,11 +169,7 @@ class Runtime:
         return GLib.SOURCE_CONTINUE
 
     def disconnect(self, account):
-        if (any(key[0] == account.id for key in self.streams)
-                or any(("sync", job.id) in self.operations for job in self.store.tasks
-                       if job.account == account.id)
-                or any(key[1] == account.id or (isinstance(key[1], tuple) and key[1][0] == account.id)
-                       for key in self.operations)):
+        if self.account_busy(account):
             raise RuntimeError("Stop this account’s streams and transfers before disconnecting.")
         old_accounts, old_tasks = self.store.accounts, self.store.tasks
         self.store.accounts = [item for item in old_accounts if item != account]
@@ -185,6 +181,13 @@ class Runtime:
             raise
         for photos in (False, True):
             self.store.remote_config(account.id, photos).unlink(missing_ok=True)
+
+    def account_busy(self, account):
+        return (any(key[0] == account.id for key in self.streams)
+                or any(("sync", job.id) in self.operations for job in self.store.tasks
+                       if job.account == account.id)
+                or any(key[1] == account.id or (isinstance(key[1], tuple) and key[1][0] == account.id)
+                       for key in self.operations))
 
     def shutdown(self):
         if self.closing:

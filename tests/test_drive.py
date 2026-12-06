@@ -1,12 +1,20 @@
+import base64
+import hashlib
 import json
-import os
 import shutil
 import tempfile
+from threading import Thread
+from time import monotonic, sleep
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import Request, urlopen
 
-from drift_drive.backend import Rclone, authorize_link, oauth_config
+from drift_drive.backend import Command, Rclone
 from drift_drive.model import Account, FolderTask, Store, remote_path
+from drift_drive.oauth import DRIVE_SCOPE, authorize, load_client
 
 
 class DriveTests(unittest.TestCase):
@@ -32,19 +40,71 @@ class DriveTests(unittest.TestCase):
         self.assertNotEqual(self.store.remote_config(self.account.id),
                             self.store.remote_config(self.store.accounts[1].id))
 
-    def test_oauth_client_file_and_loopback(self):
-        oauth = self.root / 'client.json'
+    def credentials(self):
+        path = self.root / 'client.json'
         values = {'client_id': 'demo.apps.googleusercontent.com', 'client_secret': 'demo-secret'}
-        oauth.write_text(json.dumps({'installed': values}))
-        self.assertIn('scope = drive', oauth_config(oauth, 'drive'))
-        self.assertNotIn('scope = drive', oauth_config(oauth, 'googlephotos'))
-        oauth.write_text(json.dumps({'web': values}))
-        with self.assertRaises(ValueError):
-            oauth_config(oauth, 'drive')
-        link = 'http://127.0.0.1:53682/auth?state=abc'
-        self.assertEqual(authorize_link(f'NOTICE: go to {link}'), link)
-        self.assertIsNone(authorize_link('http://127.0.0.1:53682/auth?state=s%40bad extra'))
-        self.assertIsNone(authorize_link('https://bad.example/http://127.0.0.1:53682/auth?state=abc'))
+        path.write_text(json.dumps({'installed': values}))
+        return path
+
+    def test_oauth_client_file_and_loopback(self):
+        path = self.credentials()
+        client = load_client(path)
+        known = {}
+        observations = []
+
+        def browser(uri):
+            parsed = urlsplit(uri)
+            known.update({key: values[0] for key, values in parse_qs(parsed.query).items()})
+            observations.append((parsed.scheme, parsed.hostname))
+
+            def callback():
+                wrong = known['redirect_uri'] + '?' + urlencode({'state': 'bad', 'code': 'wrong'})
+                try:
+                    urlopen(wrong, timeout=3).close()
+                except HTTPError as error:
+                    observations.append(error.code)
+                    error.close()
+                url = known['redirect_uri'] + '?' + urlencode({'state': known['state'], 'code': 'good'})
+                with urlopen(url, timeout=3) as reply:
+                    observations.append(reply.status)
+
+            thread = Thread(target=callback)
+            thread.start()
+            self.addCleanup(thread.join, 4)
+
+        with patch('drift_drive.oauth.exchange', return_value={'access_token': 'fixture'}) as exchange:
+            self.assertEqual(authorize(client, (DRIVE_SCOPE,), browser, lambda: False, wait=4),
+                             {'access_token': 'fixture'})
+        _, redirect, code, verifier = exchange.call_args.args
+        expected = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
+        self.assertEqual(known['code_challenge_method'], 'S256')
+        self.assertEqual(known['code_challenge'], expected)
+        self.assertNotIn(client.secret, json.dumps(known))
+        self.assertEqual(urlsplit(redirect).hostname, '127.0.0.1')
+        self.assertEqual(code, 'good')
+        self.assertEqual(observations, [('https', 'accounts.google.com'), 400, 200])
+        path.write_text(json.dumps({'web': {}}))
+        with self.assertRaises(RuntimeError):
+            load_client(path)
+
+    @unittest.skipUnless(shutil.which('rclone'), 'requires rclone')
+    def test_app_credentials_create_private_account_config(self):
+        engine = Rclone(self.store)
+        credentials = self.credentials()
+        fixture_token = {'access_token': 'local-test-token', 'refresh_token': 'local-test-refresh',
+                         'token_type': 'Bearer', 'expiry': '2099-01-01T00:00:00Z'}
+        profile = {'emailAddress': self.account.email, 'displayName': 'Example'}
+        with patch('drift_drive.backend.authorize', return_value=fixture_token), \
+                patch('drift_drive.backend.account_profile', return_value=profile):
+            result = engine.authenticate(self.account, credentials, Command(), lambda _: None)
+        self.assertEqual(result, profile)
+        path = self.store.remote_config(self.account.id)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertIn('token = ' + json.dumps(fixture_token), path.read_text())
+        with patch('drift_drive.backend.authorize', return_value=fixture_token), \
+                patch('drift_drive.backend.account_profile', return_value={'emailAddress': 'other@example.org'}):
+            with self.assertRaises(RuntimeError):
+                engine.authenticate(self.account, credentials, Command(), lambda _: None)
 
     def test_folder_overlap_and_remote_escape(self):
         self.assertEqual(remote_path('Work/Steve’s notes'), 'Work/Steve’s notes')
@@ -98,6 +158,43 @@ class DriveTests(unittest.TestCase):
         (self.cloud / 'Backups/test/photo.txt').unlink()
         engine.sync(pin)
         self.assertEqual((offline / 'photo.txt').read_text(), 'backup contents')
+
+    @unittest.skipUnless(shutil.which('rclone'), 'requires rclone')
+    def test_webdav_requires_password_and_uploads_changes(self):
+        self.store.accounts = [self.account]
+        self.store.write_private(self.store.remote_config(self.account.id),
+                                 f'[drive]\ntype = alias\nremote = {self.cloud}\n')
+        (self.cloud / 'existing.txt').write_text('streamed')
+        stream = Rclone(self.store).stream(self.account, '', None, webdav=True)
+        try:
+            deadline = monotonic() + 5
+            while not stream.ready and stream.process.poll() is None and monotonic() < deadline:
+                sleep(0.05)
+            self.assertTrue(stream.ready, list(stream.lines))
+            url = f'http://127.0.0.1:{stream.port}'
+            with self.assertRaises(HTTPError) as failure:
+                urlopen(f'{url}/existing.txt', timeout=3)
+            self.assertEqual(failure.exception.code, 401)
+            failure.exception.close()
+            auth = base64.b64encode(f'drift:{stream.password}'.encode()).decode()
+            headers = {'Authorization': f'Basic {auth}'}
+            with urlopen(Request(f'{url}/existing.txt', headers=headers), timeout=3) as data:
+                self.assertEqual(data.read(), b'streamed')
+            upload = Request(f'{url}/new.txt', b'edited locally', headers=headers, method='PUT')
+            with urlopen(upload, timeout=3) as response:
+                self.assertEqual(response.status, 201)
+            result = self.cloud / 'new.txt'
+            deadline = monotonic() + 8
+            while not result.exists() and monotonic() < deadline:
+                sleep(0.05)
+            self.assertEqual(result.read_text(), 'edited locally')
+            stream.stop()
+            self.assertIn(stream.process.wait(timeout=8), (0, 130))
+        finally:
+            if stream.process.poll() is None:
+                stream.command.stop()
+                stream.process.wait(timeout=8)
+            stream.reap()
 
 
 if __name__ == '__main__':
