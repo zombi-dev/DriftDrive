@@ -1,0 +1,49 @@
+# Drift Drive
+
+Drift Drive is an independent Linux desktop client for Google Drive. It uses GTK and libadwaita for the desktop interface and rclone for caching, transfers and filesystem access.
+
+This local preview exercises the desktop application and transfer engine with test fixtures. Google sign-in awaits the app’s own Google OAuth registration. The normal setup opens Google in the system browser from **Sign in with Google**.
+
+## Run the preview on CachyOS or Arch
+
+The native build needs Python, PyGObject, GTK 4, libadwaita 1.6 or later, rclone 1.76 or later, and FUSE 3.
+
+```bash
+make test
+./bin/drift-drive
+```
+
+When a package is built, install the corresponding file in `dist` with `pacman -U`. The [AUR packaging files](packaging/aur/) use the Git checkout as their source. The local package can be built against a mirror of the local repository while the upstream URL is awaiting publication.
+
+## Build the standalone Flatpak
+
+The builder uses Flatpak, Make, curl, Python, the GNOME 50 runtime, and the Freedesktop 25.08 SDK. It downloads a checksum-pinned rclone release for the selected machine architecture. It supports native builds on x86_64 and aarch64.
+
+```bash
+python3 packaging/flatpak/build_bundle.py
+flatpak install --user --bundle dist/DriftDrive-x86_64.flatpak
+flatpak run io.github.zombi_dev.DriftDrive
+```
+
+On aarch64, the generated file is `DriftDrive-aarch64.flatpak`. The runtime must also be available on the system.
+
+Native builds present streaming drives as FUSE folders. The Flatpak and the native WebDAV option stream to a local-only authenticated endpoint. In **Connection details**, copy the session password and use the displayed address and the username `drift` in a WebDAV-capable file manager. Passwords rotate when a stream restarts.
+
+## How folders work
+
+- **Two-way mirror** starts in an empty local folder. Changes and deletions propagate in both directions. In a conflict, both versions are retained. Drift Drive checks that both sides still have the mirror’s marker, limits bulk deletions, and keeps replaced local files in its data directory.
+- **Drive backup** uploads new and changed files. Files deleted locally stay in Drive. The default destination is a folder under `My Drive/Drift Drive Backups`.
+- **Offline copy** stores a copy of a selected file or folder in a normal local directory. A two-way mirror handles offline edits that need to sync back.
+- **Photos backup** schedules uploads of supported media to an app-created Google Photos album after separate consent.
+
+Google Docs, Sheets and Slides appear as browser shortcuts while streaming. Shared drives are available to accounts that have access. Drive sharing opens in the browser with its existing permissions.
+
+## Release sign-in
+
+The project maintainer registers a Google OAuth Desktop client for Drift Drive and enables the Drive API. Enable the Photos Library API for Photos backup. The app requests public Drive and Photos scopes with Google’s browser consent screens. Google classifies whole-Drive access as restricted and requires verification for public distribution.
+
+The maintainer can supply the Desktop client configuration as `OAUTH_CLIENT_FILE` to `make install` or export that variable for the Flatpak builder. It stages the configuration into the application. For local development, the ignored `oauth-client.json` at the repository root provides the same input. Users of an appropriately configured release only sign in and grant access. Build credentials and user account tokens belong outside the public source history.
+
+[Google desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) · [Drive scope requirements](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) · [Photos authorization](https://developers.google.com/photos/overview/authorization)
+
+See [installer evidence and known differences](docs/compatibility.md) for the current parity and verification status.

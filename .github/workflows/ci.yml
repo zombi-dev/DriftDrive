@@ -1,0 +1,22 @@
+name: Verify Linux client
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  arch:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install dependencies
+        run: pacman -Syu --noconfirm --needed git python python-gobject gtk4 libadwaita rclone fuse3 desktop-file-utils appstream
+      - uses: actions/checkout@v6
+      - name: Test and stage the native application
+        run: |
+          make test
+          make install PREFIX=/usr DESTDIR=/tmp/drift-drive-stage
+          /tmp/drift-drive-stage/usr/bin/drift-drive --version
+          desktop-file-validate assets/io.github.zombi_dev.DriftDrive.desktop
+          appstreamcli validate --no-net assets/io.github.zombi_dev.DriftDrive.metainfo.xml

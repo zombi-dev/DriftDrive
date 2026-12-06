@@ -1,0 +1,31 @@
+# Maintainer: zombi-dev
+pkgname=drift-drive-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Independent desktop client for streaming and syncing Google Drive'
+arch=('any')
+url='https://github.com/zombi-dev/DriftDrive'
+license=('MIT')
+depends=('python' 'python-gobject' 'gtk4' 'libadwaita>=1.6' 'rclone>=1.76' 'fuse3')
+makedepends=('git')
+provides=('drift-drive')
+conflicts=('drift-drive')
+source=("drift-drive::git+${url}.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd drift-drive
+  local version
+  version=$(sed -En 's/^VERSION = "([0-9.]+)"/\1/p' drift_drive/__init__.py)
+  printf '%s.r%s.g%s' "$version" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+check() {
+  cd drift-drive
+  make test
+}
+
+package() {
+  cd drift-drive
+  make install PREFIX=/usr DESTDIR="$pkgdir"
+}

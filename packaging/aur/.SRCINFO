@@ -1,0 +1,20 @@
+pkgbase = drift-drive-git
+	pkgdesc = Independent desktop client for streaming and syncing Google Drive
+	pkgver = 0.1.0
+	pkgrel = 1
+	url = https://github.com/zombi-dev/DriftDrive
+	arch = any
+	license = MIT
+	makedepends = git
+	depends = python
+	depends = python-gobject
+	depends = gtk4
+	depends = libadwaita>=1.6
+	depends = rclone>=1.76
+	depends = fuse3
+	provides = drift-drive
+	conflicts = drift-drive
+	source = drift-drive::git+https://github.com/zombi-dev/DriftDrive.git
+	sha256sums = SKIP
+
+pkgname = drift-drive-git
