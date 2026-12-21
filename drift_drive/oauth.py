@@ -66,13 +66,13 @@ def request_json(host, method, path, *, form=None, access=None):
         response = connection.getresponse()
         data = response.read(262145)
         if response.status != 200 or len(data) > 262144:
-            raise RuntimeError(f"Google returned HTTP {response.status} during sign-in.")
+            raise RuntimeError(f"Google returned HTTP {response.status} for {path.split('?')[0]}.")
         return json.loads(data)
     finally:
         connection.close()
 
 
-def exchange(client, redirect, code, verifier):
+def exchange(client, redirect, code, verifier, *, scopes=()):
     response = request_json("oauth2.googleapis.com", "POST", "/token", form={
         "client_id": client.identifier, "client_secret": client.secret,
         "redirect_uri": redirect, "code": code, "code_verifier": verifier,
@@ -80,6 +80,10 @@ def exchange(client, redirect, code, verifier):
     })
     if not response.get("access_token") or not response.get("refresh_token"):
         raise RuntimeError("Google sign-in did not provide offline access.")
+    granted = set(response.get("scope", "").split())
+    required = {scope for scope in scopes if scope.startswith("https://www.googleapis.com/auth/")}
+    if granted and not required.issubset(granted):
+        raise RuntimeError("Some requested permissions were declined. Review access and try again.")
     expiry = datetime.now(timezone.utc) + timedelta(seconds=int(response["expires_in"]))
     return {"access_token": response["access_token"], "refresh_token": response["refresh_token"],
             "token_type": "Bearer", "expiry": expiry.isoformat(timespec="seconds")}
@@ -146,4 +150,4 @@ def authorize(client, scopes, browser, is_cancelled, wait=300):
         raise RuntimeError("Google sign-in timed out.")
     if not callback["code"]:
         raise RuntimeError("Google sign-in was declined.")
-    return exchange(client, redirect, callback["code"], verifier)
+    return exchange(client, redirect, callback["code"], verifier, scopes=scopes)

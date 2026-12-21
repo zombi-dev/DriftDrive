@@ -449,6 +449,15 @@ class Window(Adw.ApplicationWindow):
         controls.append(button("Resume syncing" if account.paused else "Pause syncing",
                                lambda: self.pause_account(account)))
         panel.append(controls)
+        photos = section("Google Photos")
+        if self.store.remote_config(account.id, photos=True).is_file():
+            photos.add(row("Photo and video backup", "Uploads go to albums created by Drift Drive.",
+                           button("Add backup", lambda: self.add_job(account, initial="photos")),
+                           button("Reconnect", lambda: self.sign_in(account, photos=True))))
+        else:
+            photos.add(row("Photo and video backup", "Connect the same Google account, then choose a folder.",
+                           button("Connect Photos", lambda: self.sign_in(account, photos=True))))
+        panel.append(photos)
         group = section("Scheduled folders")
         jobs = [job for job in self.store.tasks if job.account == account.id]
         if not jobs:
@@ -630,7 +639,8 @@ class Window(Adw.ApplicationWindow):
                 "backup": "Upload new and changed files. Deleting a local file keeps its cloud copy.",
                 "offline": "Download files that are missing locally. Use a mirror for updates in both directions.",
                 "file": "Download this file if it is missing locally.",
-                "photos": "Upload supported images and videos to an album created by Drift Drive.",
+                "photos": "Upload new photos and videos. Subfolders create separate albums. "
+                          "Existing filenames are skipped. Removing local media keeps the Google Photos copy.",
             }
             hint.set_text(notes[mode])
             target.set_visible(mode != "photos")
@@ -662,11 +672,11 @@ class Window(Adw.ApplicationWindow):
                 device = re.sub(r"[^A-Za-z0-9._-]", "-", socket.gethostname()).strip(".") or "Computer"
                 cloud_path = f"Drift Drive Backups/{device}/{Path(local_path).name}"
             if mode == "photos":
-                if "/" in cloud_path:
-                    self.toast("Enter an album name without slashes.")
+                if not cloud_path or "/" in cloud_path or not local_path:
+                    self.toast("Choose a folder and enter an album name without slashes.")
                     return
                 if not self.store.remote_config(account.id, photos=True).exists():
-                    self.sign_in(account, photos=True, then=lambda: self.add_job(account, initial="photos"))
+                    self.sign_in(account, photos=True, then=save)
                     return
             try:
                 job = FolderTask(account.id, mode, local_path, cloud_path,

@@ -202,7 +202,7 @@ class Rclone:
                     "--create-empty-src-dirs"]
         elif photos:
             argv = ["copy", str(local), remote, "--ignore-existing", "--ignore-case",
-                    "--include", "**.{" + LIMITED_EXTENSIONS + "}"]
+                    "--gphotos-batch-mode", "sync", "--include", "**.{" + LIMITED_EXTENSIONS + "}"]
         else:
             argv = ["copy", str(local), remote, "--create-empty-src-dirs"]
         self.transfer(self.argv(job.account, *argv, *common, photos=photos), command, log)
