@@ -20,6 +20,7 @@ class Runtime:
         self.streams = {}
         self.stream_states = {}
         self.details = {}
+        self.failed_checks = set()
         self.next_run = {}
         self.failures = {}
         self.events = defaultdict(lambda: deque(maxlen=150))
@@ -57,13 +58,32 @@ class Runtime:
     def refresh_account(self, account):
         def finished(data, error):
             if error:
+                self.failed_checks.add(account.id)
                 self.emit(account.id, f"Drive information unavailable. {error}")
             else:
+                self.failed_checks.discard(account.id)
                 drives, quota = data
                 self.details[account.id] = (drives, quota)
 
         return self.background(("details", account.id),
                                lambda cmd: self.engine.details(account.id, cmd), finished)
+
+    def account_status(self, account):
+        if ("signin", account.id) in self.operations:
+            return "Signing in…"
+        if account.paused:
+            return "Sync paused"
+        if ("details", account.id) in self.operations:
+            return "Checking Drive…"
+        if account.id in self.failed_checks:
+            return "Drive check failed"
+        if account.id not in self.details:
+            return "Connection not checked"
+        streams = sum(stream.ready for key, stream in self.streams.items() if key[0] == account.id)
+        if streams:
+            return f"{streams} streaming"
+        jobs = sum(job.account == account.id and job.enabled for job in self.store.tasks)
+        return f"{jobs} scheduled" if jobs else "Connected"
 
     def sync_job(self, job):
         if ("sync", job.id) in self.operations:
@@ -179,6 +199,8 @@ class Runtime:
         except OSError:
             self.store.accounts, self.store.tasks = old_accounts, old_tasks
             raise
+        self.failed_checks.discard(account.id)
+        self.details.pop(account.id, None)
         for photos in (False, True):
             self.store.remote_config(account.id, photos).unlink(missing_ok=True)
 

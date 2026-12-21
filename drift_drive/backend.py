@@ -111,8 +111,14 @@ class Rclone:
         if photos and (not user.get("email_verified")
                        or user.get("email", "").casefold() != account.email.casefold()):
             raise RuntimeError("Choose the same Google account for Drive and Photos.")
-        if not photos and account.email and user.get("emailAddress", "").casefold() != account.email.casefold():
-            raise RuntimeError("Choose the Google account already connected to this Drive.")
+        if not photos:
+            email = (user.get("emailAddress") or "").strip().casefold()
+            if not email:
+                raise RuntimeError("Google Drive did not return an account email. Try signing in again.")
+            if account.email and email != account.email.casefold():
+                raise RuntimeError("Choose the Google account already connected to this Drive.")
+            if any(saved.id != account.id and saved.email.casefold() == email for saved in self.store.accounts):
+                raise RuntimeError("This account is already connected. Select it and choose Sign in again.")
         if command.cancelled:
             raise Cancelled("Sign-in stopped.")
         path = self.store.remote_config(account.id, photos)

@@ -213,11 +213,7 @@ class Window(Adw.ApplicationWindow):
         banner.append(label(account.label, "title-1", wrap=True))
         if account.email and account.email != account.label:
             banner.append(label(account.email, "dim-label", wrap=True))
-        live = sum(stream.ready for key, stream in self.runtime.streams.items() if key[0] == account.id)
-        count = sum(task.account == account.id and task.enabled for task in self.store.tasks)
-        state = "Sync paused" if account.paused else (
-            f"{live} streaming" if live else f"{count} scheduled" if count else "Connected")
-        pill = label(state, "pill", halign=Gtk.Align.START)
+        pill = label(self.runtime.account_status(account), "pill", halign=Gtk.Align.START)
         banner.append(pill)
         workspace.append(banner)
         stack = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
@@ -296,8 +292,11 @@ class Window(Adw.ApplicationWindow):
         used = GLib.format_size(quota["used"]) if isinstance(quota.get("used"), int) else ""
         total = GLib.format_size(quota["total"]) if isinstance(quota.get("total"), int) else ""
         storage = f"{used} used of {total}" if used and total else (f"{used} used" if used else "")
+        failed = account.id in self.runtime.failed_checks
+        if failed:
+            storage = "Couldn’t refresh Drive. See Activity for details or sign in again."
         account_group.add(row("Open in Google Drive", storage,
-                              button("Refresh", lambda: self.runtime.refresh_account(account)),
+                              button("Retry" if failed else "Refresh", lambda: self.runtime.refresh_account(account)),
                               button("Open website", lambda: self.open_uri(drive_url(account.email)))))
         account_group.add(row("Find a file or folder", "Copy its Drive link or open sharing in your browser.",
                               button("Find by path", lambda: self.find_path(account, drive))))
@@ -579,6 +578,8 @@ class Window(Adw.ApplicationWindow):
                 command.stop()
             self.runtime.next_run.pop(job.id, None)
         self.app.save()
+        if not account.paused:
+            self.runtime.refresh_account(account)
         self.render()
 
     def set_account(self, account, field, value):

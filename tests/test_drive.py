@@ -7,7 +7,7 @@ from threading import Thread
 from time import monotonic, sleep
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 from drift_drive.backend import Command, Rclone
 from drift_drive.model import Account, FolderTask, Store, remote_path
 from drift_drive.oauth import DRIVE_SCOPE, authorize, load_client
+from drift_drive.runtime import Runtime
 
 
 class DriveTests(unittest.TestCase):
@@ -105,6 +106,49 @@ class DriveTests(unittest.TestCase):
                 patch('drift_drive.backend.account_profile', return_value={'emailAddress': 'other@example.org'}):
             with self.assertRaises(RuntimeError):
                 engine.authenticate(self.account, credentials, Command(), lambda _: None)
+
+    def test_sign_in_rejects_missing_and_duplicate_accounts_before_saving(self):
+        self.store.accounts = [self.account]
+        engine = Rclone(self.store)
+        credentials = self.credentials()
+        candidate = Account(label='Google Drive')
+        for profile in ({}, {'emailAddress': self.account.email.upper()}):
+            with self.subTest(profile=profile), patch.object(engine, 'check'), \
+                    patch('drift_drive.backend.authorize', return_value={}), \
+                    patch('drift_drive.backend.account_profile', return_value=profile):
+                with self.assertRaises(RuntimeError):
+                    engine.authenticate(candidate, credentials, Command(), lambda _: None)
+                self.assertFalse(self.store.remote_config(candidate.id).exists())
+
+    def test_saved_login_requires_a_successful_drive_check(self):
+        self.store.accounts = [self.account]
+        with patch('drift_drive.runtime.GLib.timeout_add'):
+            runtime = Runtime(Mock(window=None), self.store)
+        self.addCleanup(runtime.pool.shutdown)
+        def status():
+            return runtime.account_status(self.account)
+
+        self.assertEqual(status(), 'Connection not checked')
+
+        def finish(result, error):
+            with patch.object(runtime, 'background') as background:
+                runtime.refresh_account(self.account)
+            key, _, callback = background.call_args.args
+            runtime.operations[key] = Command()
+            self.assertEqual(status(), 'Checking Drive…')
+            del runtime.operations[key]
+            callback(result, error)
+
+        details = ([{'id': 'test', 'name': 'Team'}], {'used': 12})
+        finish(details, None)
+        self.assertEqual(status(), 'Connected')
+        finish(None, RuntimeError('offline'))
+        self.assertEqual(status(), 'Drive check failed')
+        self.assertEqual(runtime.details[self.account.id], details)
+        finish(details, None)
+        self.assertEqual(status(), 'Connected')
+        self.account.paused = True
+        self.assertEqual(status(), 'Sync paused')
 
     def test_folder_overlap_and_remote_escape(self):
         self.assertEqual(remote_path('Work/Steve’s notes'), 'Work/Steve’s notes')
@@ -208,7 +252,11 @@ class DriveTests(unittest.TestCase):
                 self.assertEqual(response.status, 201)
             result = self.cloud / 'new.txt'
             deadline = monotonic() + 8
-            while not result.exists() and monotonic() < deadline:
+            # rclone can publish a file just before it clears the upload queue.
+            while monotonic() < deadline:
+                disk = stream.stats()['diskCache']
+                if result.exists() and not (disk['uploadsQueued'] or disk['uploadsInProgress']):
+                    break
                 sleep(0.05)
             self.assertEqual(result.read_text(), 'edited locally')
             stream.stop()
