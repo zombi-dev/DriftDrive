@@ -195,6 +195,9 @@ class Rclone:
                   "--contimeout", "15s", "--timeout", "90s"]
         if not photos:
             common += ["--drive-use-trash", "--drive-skip-gdocs", *self.drive_flags(job.drive)]
+        if job.mode == "computer_backup":
+            # Keep the copy inside My Drive even if a destination contains a shortcut.
+            common.append("--drive-skip-shortcuts")
         if root_id(job.drive) and job.mode in {"mirror", "backup"}:
             top = job.remote.split("/", 1)[0]
             entry = self.lookup(job.account, top, job.drive, command)

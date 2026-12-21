@@ -4,10 +4,17 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import tempfile
 from uuid import uuid4
 
 from .computers import ID, root_id
+
+BACKUP_FOLDER = "Drift Drive Backups"
+
+
+def device_name():
+    return re.sub(r"[^A-Za-z0-9._-]", "-", socket.gethostname()).strip(".") or "Computer"
 
 
 def new_id():
@@ -65,8 +72,12 @@ class FolderTask:
         validated_id(self.id)
         validated_id(self.account)
         remote_path(self.remote)
-        if self.mode not in {"mirror", "backup", "offline", "file", "photos", "pin", "pin_folder"}:
+        if self.mode not in {"mirror", "backup", "computer_backup", "offline", "file", "photos", "pin", "pin_folder"}:
             raise ValueError("Unknown folder workflow.")
+        if self.mode == "computer_backup":
+            parts = self.remote.split("/")
+            if self.drive or len(parts) != 3 or parts[0] != BACKUP_FOLDER:
+                raise ValueError("This computer backs up to a dedicated folder in My Drive.")
         if root_id(self.drive):
             if self.mode in {"mirror", "backup"} and not self.remote:
                 raise ValueError("Choose a folder inside the computer to sync.")
@@ -167,16 +178,48 @@ class Store:
             raise ValueError("Choose a folder outside Drift Drive’s application data.")
         return path
 
+    def computer_backup_root(self, account):
+        # Reuse the chosen destination across host renames. Local account IDs
+        # distinguish machines with the same hostname, including Flatpak hosts.
+        for job in self.tasks:
+            if job.account == account.id and job.mode == "computer_backup":
+                return job.remote.rsplit("/", 1)[0]
+        return f"{BACKUP_FOLDER}/{device_name()} ({account.id[:8]})"
+
+    def plan_computer_backup(self, account, value):
+        """Prepare the exact path for review without scheduling or writing anything."""
+        if account not in self.accounts:
+            raise ValueError("Select a connected Drive account.")
+        local = self.local_folder(value)
+        root = self.computer_backup_root(account)
+        taken = {job.remote.casefold() for job in self.tasks if job.account == account.id
+                 and not job.drive and job.mode in {"backup", "computer_backup"}}
+        destination = f"{root}/{local.name}"
+        index = 2
+        while destination.casefold() in taken:
+            destination = f"{root}/{local.name} ({index})"
+            index += 1
+        return FolderTask(account.id, "computer_backup", str(local), destination)
+
     def add_task(self, task):
         if task.is_pin:
             raise ValueError("Use the offline pin action to choose a managed location.")
         if not any(account.id == task.account for account in self.accounts):
             raise ValueError("Select a connected Drive account.")
         local = self.local_folder(task.local)
+        if task.mode == "computer_backup" and local != Path(task.local):
+            raise ValueError("The selected folder changed. Choose it again to review the backup.")
         if any(overlaps(local, Path(other.local)) for other in self.tasks):
             raise ValueError("Choose a folder outside the other sync and backup folders.")
         if any(overlaps(local, Path(account.mount)) for account in self.accounts if account.mount):
             raise ValueError("Choose a folder outside a streaming mount.")
+        if task.mode in {"backup", "computer_backup"} and not task.drive:
+            for other in self.tasks:
+                if (other.account == task.account and not other.drive
+                        and other.mode in {"backup", "computer_backup"}
+                        and "computer_backup" in {task.mode, other.mode}
+                        and overlaps(Path(task.remote.casefold()), Path(other.remote.casefold()))):
+                    raise ValueError("This destination overlaps another backup in My Drive.")
         if task.mode == "mirror":
             if any(local.iterdir()):
                 raise ValueError("Start a mirror in an empty folder.")

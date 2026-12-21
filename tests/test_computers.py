@@ -64,3 +64,12 @@ class ComputerTests(unittest.TestCase):
             self.engine.lookup(*args)
         for call in self.engine.query.call_args_list:
             self.assertIn('--drive-root-folder-id', call.args[0])
+
+    def test_my_drive_backup_cannot_be_linked_as_a_computer(self):
+        root = 'my-drive-1234'
+        backup = dict(id='backup-1234', name='CachyOS', mimeType=FOLDER, ownedByMe=True,
+                      parents=[root], capabilities={'canListChildren': True, 'canAddChildren': True})
+        with patch('drift_drive.computers.request_json', side_effect=[{'id': root}, backup]):
+            with self.assertRaisesRegex(ValueError, 'top of Computers'):
+                discover(self.engine, self.account, Command(), backup['id'])
+        self.assertFalse(self.account.computers)

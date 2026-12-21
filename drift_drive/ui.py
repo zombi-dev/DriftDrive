@@ -2,7 +2,6 @@ from datetime import datetime
 import os
 from pathlib import Path
 import re
-import socket
 from urllib.parse import urlencode
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
@@ -11,13 +10,14 @@ from . import APP_ID, VERSION
 from . import integration
 from .backend import Cancelled, drive_url
 from .computers import COMPUTERS_URL, PREFIX, discover, root_id
-from .model import Account, FolderTask
+from .model import Account, BACKUP_FOLDER, FolderTask, device_name, overlaps
 from .pins import pin_path
 
 CLIENT_SETTINGS = Path(__file__).resolve().parents[1] / "oauth-client.json"
 TYPES = {
     "mirror": "Two-way mirror",
     "backup": "Drive backup",
+    "computer_backup": "This computer backup",
     "offline": "Offline folder copy",
     "file": "Offline file copy",
     "photos": "Photos backup",
@@ -252,16 +252,28 @@ class Window(Adw.ApplicationWindow):
 
     def computers_page(self, account):
         panel = box(spacing=14)
-        group = section("Computers", "Use existing computers in Google Drive. Google requires its desktop "
-                        "client to register a new device. Select a folder inside a computer to sync changes.")
+        local = section("This computer", "Optional one-way backups to My Drive. "
+                        "This does not register a device in Google Drive’s Computers list.")
+        destination = self.store.computer_backup_root(account)
+        local.add(row("Back up to My Drive", f"My Drive / {destination.replace('/', ' / ')}",
+                      button("Add backup", lambda: self.choose_file(
+                          "Choose a folder to back up", lambda path: self.review_computer_backup(account, path),
+                          folder=True), "suggested-action")))
+        for job in self.store.tasks:
+            if job.account == account.id and job.mode == "computer_backup":
+                local.add(self.workflow_row(account, job))
+        panel.append(local)
+
+        group = section("Google Drive Computers", "Link computers already listed in Google Drive. "
+                        "Select an existing folder on a linked computer to sync changes.")
         busy = ("computers", account.id) in self.runtime.operations
         address = COMPUTERS_URL + "?" + urlencode({"authuser": account.email})
-        group.add(row("Google Drive Computers", "Check the devices connected to this account.",
+        group.add(row("Registered devices", "Check the devices connected to this account.",
                       button("Open in Drive", lambda: self.open_uri(address))))
         if busy:
             group.add(row("Looking for computer folders…", "Checking Drive folder metadata only."))
         else:
-            group.add(row("Connect a computer", "Find top-level folders or paste a computer’s Drive link.",
+            group.add(row("Link an existing computer", "Find computers or paste a computer’s Drive link.",
                           button("Find computers", lambda: self.discover_computers(account)),
                           button("Add link", lambda: self.computer_link(account))))
         panel.append(group)
@@ -299,9 +311,42 @@ class Window(Adw.ApplicationWindow):
             panel.append(linked)
         return panel
 
+    def review_computer_backup(self, account, path):
+        try:
+            job = self.store.plan_computer_backup(account, path)
+        except (OSError, ValueError) as exc:
+            self.toast(str(exc))
+            return
+        details = section("This computer")
+        for title, value in (("Google account", account.email or account.label),
+                             ("Local folder", job.local),
+                             ("Destination", "My Drive / " + job.remote.replace("/", " / "))):
+            detail = row(title, value)
+            detail.set_subtitle_lines(0)
+            details.add(detail)
+
+        def start():
+            try:
+                if any(stream.folder and overlaps(Path(job.local), Path(stream.folder))
+                       for stream in self.runtime.streams.values()):
+                    raise ValueError("Choose a folder outside a streaming mount.")
+                self.store.add_task(job)
+            except (OSError, ValueError) as exc:
+                self.toast(str(exc))
+                return
+            self.schedule_job(job)
+
+        timing = ("Uploads will start when you resume syncing." if account.paused
+                  else "Uploads will start now.")
+        self.confirm("Back up to My Drive?",
+                     f"{timing} Drift Drive backs up new and changed files while it runs. "
+                     "Deleting a local file keeps the copy in Drive. "
+                     "This backup stays separate from Google Drive Computers.",
+                     "Add backup" if account.paused else "Start backup", start, extra=details)
+
     def computer_link(self, account):
         field = Gtk.Entry(placeholder_text="https://drive.google.com/drive/folders/…")
-        self.confirm("Add a computer", "Paste the link for a computer in Drive.", "Check link",
+        self.confirm("Link an existing computer", "Paste the computer’s link from Drive.", "Check link",
                      lambda: self.discover_computers(account, field.get_text()), extra=field)
 
     def computer_folder(self, account, drive):
@@ -490,26 +535,48 @@ class Window(Adw.ApplicationWindow):
         if not jobs:
             group.set_description("Add a two-way mirror, a local backup, or a copy for offline access.")
         for job in jobs:
-            running = ("sync", job.id) in self.runtime.operations
-            tag = "Running…" if running else "Paused" if not job.enabled or account.paused else "Scheduled"
-            if job.id in self.runtime.failures and not running and job.enabled and not account.paused:
-                tag = "Needs attention"
-            if job.last_ok and tag == "Scheduled":
-                tag = "Last synced " + datetime.fromisoformat(job.last_ok).astimezone().strftime("%H:%M %d %b")
-            subtitle = f"{TYPES[job.mode]}  •  {job.remote or 'My Drive'}\n{tag}"
-            item = Adw.ExpanderRow(title=Path(job.local).name, subtitle=subtitle, use_markup=False)
-            item.add_row(row("Offline copy" if job.is_pin else "Local folder", job.local,
-                             icon_button("folder-open-symbolic", "Open offline copy" if job.is_pin else "Open folder",
-                                         lambda current=job: self.open_uri(Path(current.local).as_uri()))))
-            if job.id in self.runtime.failures:
-                item.add_row(row("Latest error", self.runtime.failures[job.id]))
-            item.add_row(row("Workflow controls", "",
-                             button("Pause" if job.enabled else "Resume", lambda current=job: self.toggle_job(current)),
-                             button("Stop" if running else "Run now", lambda current=job: self.run_job(current)),
-                             button("Unpin" if job.is_pin else "Remove", lambda current=job: self.remove_job(current))))
-            group.add(item)
+            group.add(self.workflow_row(account, job))
         panel.append(group)
         return panel
+
+    def workflow_row(self, account, job):
+        running = ("sync", job.id) in self.runtime.operations
+        tag = "Running…" if running else "Paused" if not job.enabled or account.paused else "Scheduled"
+        if job.id in self.runtime.failures and not running and job.enabled and not account.paused:
+            tag = "Needs attention"
+        if job.last_ok and tag == "Scheduled":
+            tag = "Last synced " + datetime.fromisoformat(job.last_ok).astimezone().strftime("%H:%M %d %b")
+        destination = "My Drive" if job.mode == "computer_backup" else job.remote or "My Drive"
+        subtitle = f"{TYPES[job.mode]}  •  {destination}\n{tag}"
+        item = Adw.ExpanderRow(title=Path(job.local).name, subtitle=subtitle, use_markup=False)
+        item.add_row(row("Offline copy" if job.is_pin else "Local folder", job.local,
+                         icon_button("folder-open-symbolic", "Open offline copy" if job.is_pin else "Open folder",
+                                     lambda current=job: self.open_uri(Path(current.local).as_uri()))))
+        if job.mode == "computer_backup":
+            link = button("Open in Drive", lambda: self.open_computer_backup(account, job))
+            link.set_sensitive(job.ready)
+            item.add_row(row("My Drive", job.remote.replace("/", " / "), link))
+        if job.id in self.runtime.failures:
+            item.add_row(row("Latest error", self.runtime.failures[job.id]))
+        item.add_row(row("Workflow controls", "",
+                         button("Pause" if job.enabled else "Resume", lambda current=job: self.toggle_job(current)),
+                         button("Stop" if running else "Run now", lambda current=job: self.run_job(current)),
+                         button("Unpin" if job.is_pin else "Remove", lambda current=job: self.remove_job(current))))
+        return item
+
+    def open_computer_backup(self, account, job):
+        def found(info, error):
+            if error:
+                self.toast(str(error))
+                return
+            if not info or not info.get("IsDir") or not info.get("ID"):
+                self.toast("The backup folder is unavailable.")
+                return
+            self.open_uri(drive_url(account.email, info["ID"]))
+
+        if not self.runtime.background(("lookup", account.id),
+                lambda cmd: self.runtime.engine.lookup(account.id, job.remote, "", cmd), found):
+            self.toast("Wait for the current lookup to finish.")
 
     def activity_page(self):
         self.activity_view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True,
@@ -637,7 +704,7 @@ class Window(Adw.ApplicationWindow):
     def add_job(self, account, initial="mirror", selected_drive=None, initial_path=""):
         content = box(spacing=13)
         group = section("What should Drift Drive do?")
-        modes = [mode for mode in TYPES if mode not in ("pin", "pin_folder")]
+        modes = ["mirror", "backup", "offline", "file", "photos"]
         kind = Adw.ComboRow(title="Workflow", model=Gtk.StringList.new([TYPES[m] for m in modes]),
                             selected=modes.index(initial))
         group.add(kind)
@@ -696,8 +763,7 @@ class Window(Adw.ApplicationWindow):
                 if root_id(options[target.get_selected()][0]):
                     self.toast("Choose a folder on the computer for the backup.")
                     return
-                device = re.sub(r"[^A-Za-z0-9._-]", "-", socket.gethostname()).strip(".") or "Computer"
-                cloud_path = f"Drift Drive Backups/{device}/{Path(local_path).name}"
+                cloud_path = f"{BACKUP_FOLDER}/{device_name()}/{Path(local_path).name}"
             if mode == "photos":
                 if not cloud_path or "/" in cloud_path or not local_path:
                     self.toast("Choose a folder and enter an album name without slashes.")
@@ -713,13 +779,16 @@ class Window(Adw.ApplicationWindow):
                 self.toast(str(exc))
                 self.add_job(account, initial=mode)
                 return
-            if not self.app.save():
-                self.store.tasks.remove(job)
-                return
-            self.runtime.sync_job(job)
-            self.render()
+            self.schedule_job(job)
 
         self.confirm("Add a folder workflow", "", "Add workflow", save, extra=content)
+
+    def schedule_job(self, job):
+        if not self.app.save():
+            self.store.tasks.remove(job)
+            return
+        self.runtime.sync_job(job)
+        self.render()
 
     def run_job(self, job):
         command = self.runtime.operations.get(("sync", job.id))
@@ -733,7 +802,9 @@ class Window(Adw.ApplicationWindow):
         if not job.enabled and (command := self.runtime.operations.get(("sync", job.id))):
             command.stop()
         self.runtime.next_run.pop(job.id, None)
-        self.app.save()
+        if not self.app.save():
+            # Never start an unsaved transfer or undo a user's request to pause.
+            job.enabled = False
         self.render()
 
     def remove_job(self, job):
@@ -755,6 +826,7 @@ class Window(Adw.ApplicationWindow):
                     return
             self.store.tasks.remove(job)
             self.runtime.next_run.pop(job.id, None)
+            self.runtime.failures.pop(job.id, None)
             self.app.save()
             self.render()
 
