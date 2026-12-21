@@ -134,6 +134,14 @@ class Rclone:
         quota = self.query(self.argv(account_id, "about", "drive:", "--json"), command) or {}
         return drives, quota
 
+    def computer_folders(self, account_id, drive, command):
+        if not root_id(drive):
+            raise ValueError("Select a linked computer.")
+        folders = self.query(self.argv(account_id, "lsjson", "drive:", "--dirs-only",
+                                      "--max-depth", "1", "--drive-skip-shortcuts",
+                                      *self.drive_flags(drive)), command)
+        return sorted((item["Name"] for item in folders if item.get("ID")), key=str.casefold)
+
     def lookup(self, account_id, path, drive, command):
         flags = [*self.drive_flags(drive), *DRIVE_SHORTCUT_FLAGS]
         info = self.query(self.argv(account_id, "lsjson", f"drive:{remote_path(path)}", "--stat",

@@ -290,7 +290,7 @@ class Window(Adw.ApplicationWindow):
             item = Adw.ExpanderRow(title=name, subtitle="Computers / " + name, use_markup=False)
             item.add_suffix(button("Browse", lambda d=drive: select(d), "suggested-action"))
             item.add_row(row("Sync a folder", "Select an existing folder on this computer.",
-                             button("Set up", lambda d=drive: self.add_job(account, selected_drive=d))))
+                             button("Choose folder", lambda d=drive: self.computer_folder(account, d))))
             item.add_row(row("Manage connection", "Unlink keeps the files in Google Drive.",
                              button("Open on web", lambda k=key: self.open_uri(drive_url(account.email, k))),
                              button("Unlink", lambda k=key: forget(k))))
@@ -303,6 +303,33 @@ class Window(Adw.ApplicationWindow):
         field = Gtk.Entry(placeholder_text="https://drive.google.com/drive/folders/…")
         self.confirm("Add a computer", "Paste the link for a computer in Drive.", "Check link",
                      lambda: self.discover_computers(account, field.get_text()), extra=field)
+
+    def computer_folder(self, account, drive):
+        def finished(names, error):
+            if error or not names:
+                self.toast(str(error) if error else "This computer has no available folders.")
+                return
+            group = section("Computer folders")
+            folder = Adw.ComboRow(title="Folder", use_markup=False, model=Gtk.StringList.new(names))
+            modes = ["mirror", "backup", "pin_folder"]
+            mode = Adw.ComboRow(title="Action", model=Gtk.StringList.new([TYPES[m] for m in modes]))
+            group.add(folder)
+            group.add(mode)
+
+            def selected():
+                path = names[folder.get_selected()]
+                choice = modes[mode.get_selected()]
+                if choice == "pin_folder":
+                    self.ask_pin(account, drive, path)
+                else:
+                    self.add_job(account, choice, drive, path)
+
+            self.confirm("Choose a folder", "Changes may reach other devices syncing with this computer.",
+                         "Continue", selected, extra=group)
+
+        if self.runtime.background(("computers", account.id),
+                lambda cmd: self.runtime.engine.computer_folders(account.id, drive, cmd), finished):
+            self.toast("Loading computer folders…")
 
     def discover_computers(self, account, link=None):
         def finished(results, error):
@@ -607,7 +634,7 @@ class Window(Adw.ApplicationWindow):
                                 finished)
         waiting.present(self)
 
-    def add_job(self, account, initial="mirror", selected_drive=None):
+    def add_job(self, account, initial="mirror", selected_drive=None, initial_path=""):
         content = box(spacing=13)
         group = section("What should Drift Drive do?")
         modes = [mode for mode in TYPES if mode not in ("pin", "pin_folder")]
@@ -621,7 +648,7 @@ class Window(Adw.ApplicationWindow):
         target.set_selected(next((i for i, (key, _) in enumerate(options) if key == preferred), 0))
         group.add(target)
         content.append(group)
-        remote = Gtk.Entry(placeholder_text="Folder path in Drive")
+        remote = Gtk.Entry(placeholder_text="Folder path in Drive", text=initial_path)
         content.append(remote)
         local = Gtk.Entry(placeholder_text="Local folder", editable=False, hexpand=True)
         location = box(False, 6)
