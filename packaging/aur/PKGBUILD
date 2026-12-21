@@ -35,5 +35,6 @@ check() {
 package() {
   cd drift-drive
   make install PREFIX=/usr DESTDIR="$pkgdir"
+  mv "$pkgdir/usr/share/licenses/drift-drive" "$pkgdir/usr/share/licenses/$pkgname"
   DESTDIR="$pkgdir" cmake --install build/dolphin
 }

@@ -18,6 +18,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Test and stage the native application
         run: |
           make test
@@ -31,10 +32,30 @@ jobs:
           GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory PYTHONPATH=. \
             xvfb-run -a -s "-screen 0 1800x1400x24" dbus-run-session -- \
             python3 tools/screenshots.py build/screenshots
-      - name: Build and stage the Dolphin plugins
+      - name: Package the checked-out commit with both Dolphin plugins
         run: |
-          cmake -S dolphin -B build/dolphin -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
-          cmake --build build/dolphin --parallel 2
-          DESTDIR=/tmp/drift-drive-stage cmake --install build/dolphin
-          test -s /tmp/drift-drive-stage/usr/lib/qt6/plugins/kf6/overlayicon/driftoverlay.so
-          test -s /tmp/drift-drive-stage/usr/lib/qt6/plugins/kf6/kfileitemaction/driftactions.so
+          useradd -m builder
+          mkdir /tmp/drift-package
+          cp packaging/aur/PKGBUILD /tmp/drift-package/
+          git -c safe.directory="$GITHUB_WORKSPACE" clone --bare --no-hardlinks . /tmp/drift-package/drift-drive
+          cd /tmp/drift-package
+          git --git-dir=drift-drive update-ref refs/heads/package "$GITHUB_SHA"
+          git --git-dir=drift-drive symbolic-ref HEAD refs/heads/package
+          chown -R builder:builder /tmp/drift-package
+          runuser -u builder -- env HOME=/home/builder GIT_ALLOW_PROTOCOL=file \
+            CMAKE_BUILD_PARALLEL_LEVEL=2 PACKAGER="Drift Drive contributors" \
+            makepkg --holdver --check --noconfirm --nosign
+          test "$(runuser -u builder -- git -C src/drift-drive rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir staged
+          bsdtar -xf drift-drive-git-[0-9]*.pkg.tar.zst -C staged
+          test ! -e staged/usr/share/drift-drive/oauth-client.json
+          test -s staged/usr/share/licenses/drift-drive-git/LICENSE
+          test -s staged/usr/lib/qt6/plugins/kf6/overlayicon/driftoverlay.so
+          test -s staged/usr/lib/qt6/plugins/kf6/kfileitemaction/driftactions.so
+          staged/usr/bin/drift-drive --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drift-drive-arch-x86_64
+          path: /tmp/drift-package/drift-drive-git-[0-9]*.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 7
