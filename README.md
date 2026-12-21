@@ -2,7 +2,13 @@
 
 Drift Drive is an independent Linux desktop client for Google Drive. It uses GTK and libadwaita for the desktop interface and rclone for caching, transfers and filesystem access.
 
-This local preview exercises the desktop application and transfer engine with test fixtures. Google sign-in awaits the app’s own Google OAuth registration. The normal setup opens Google in the system browser from **Sign in with Google**.
+The private CachyOS preview has connected to Google Drive with a Personal desktop registration. Live checks covered account identity, token renewal, storage usage, shared-drive discovery and read-only streaming. Uploads and two-way sync have been tested with local fixtures. See the [verification notes](docs/compatibility.md) for the remaining gaps.
+
+## Use a configured build
+
+1. Launch **Drift Drive** and choose **Sign in with Google**. Choose the account that created the Personal registration and review Google's request for Drive access.
+2. Once the account shows **Connected**, select **My Drive** and choose **Start streaming** in the native app. Select **Open folder** to browse in your file manager. Streaming loads files on demand. Edits and deletions in this folder affect Drive.
+3. To reconnect automatically, turn on **Stream My Drive when Drift Drive starts**. Starting the app at login is a separate preference. Both options are off initially.
 
 ## Run the preview on CachyOS or Arch
 
@@ -13,7 +19,7 @@ make test
 ./bin/drift-drive
 ```
 
-When a package is built, install the corresponding file in `dist` with `pacman -U`. The [AUR packaging files](packaging/aur/) use the Git checkout as their source. The local package can be built against a mirror of the local repository while the upstream URL is awaiting publication.
+The [AUR packaging files](packaging/aur/) use the Git checkout as their source. The local package can be built against a mirror of the local repository while the upstream URL is awaiting publication. A default source package omits the Personal registration. Use a private installation for the owner-only preview. A system-wide package makes its embedded registration readable by other users on that computer.
 
 ## Build the standalone Flatpak
 

@@ -18,19 +18,26 @@ The Windows and macOS downloads were both identified as Google Drive 134.0.1.0. 
 
 | Google Drive for desktop workflow | Drift Drive preview |
 | --- | --- |
-| Sign in through Google, use several accounts and reconnect | Browser OAuth with a loopback callback and PKCE. The publisher’s OAuth registration, live sign-in and token refresh are pending. |
-| Stream file contents on demand | FUSE for native builds, authenticated loopback WebDAV for sandboxed builds. The tests exercise reads and cached writes on fixture files. Live streaming from Google remains unverified. |
+| Sign in through Google, use several accounts and reconnect | Personal browser sign-in, loopback callback, PKCE, account profile and token refresh verified with one account. A public registration and multi-account testing remain open. |
+| Stream file contents on demand | Native FUSE listed live My Drive root metadata in a CachyOS desktop session. Loopback WebDAV returned live root properties after authentication. File content and cached writes were tested on local fixtures only. |
 | Mirror My Drive for offline editing | Scheduled two-way sync of My Drive or a chosen Drive folder. Local fixtures cover bidirectional changes and the missing-marker guard. |
 | Mark streamed items available offline | Separate offline copies and mirror folders. Persistent pinning inside the streamed filesystem, unified placeholder state, and automatically refreshed file pins remain open. |
 | Sync computer folders | Scheduled Drive backups under My Drive and configurable two-way folders. Registration in Google’s first-party **Computers** view remains unestablished. |
 | Back up photos and videos | Scoped uploads to app-created Google Photos albums. Requires registration and live testing. Google restricts the Library API to app-created content. |
-| Browse Shared drives and Shared with me | Shared-drive discovery and streaming, with read-only access to Shared with me. Live Workspace behavior remains unverified. |
+| Browse Shared drives and Shared with me | The shared-drive discovery query succeeded. Access to items inside a Workspace shared drive and the read-only Shared with me view still need live testing. |
 | Open Google Docs, Sheets and Slides | Streaming exposes desktop shortcut files that open the browser. Mirrors skip native Google document types. |
 | Share files and folders | Existing Drive URLs and browser-based access management. Native file-manager sharing actions remain open. |
 | Tray, preferences, transfer status and launch at login | A Linux tray item, activity log and a startup setting. Full desktop and portal compatibility remains unverified. |
 | Explorer and Finder overlays, Office presence and Outlook integration | Platform-specific integrations have no corresponding implementation in the preview. |
 
 Workflow sources [Google Drive for desktop](https://support.google.com/drive/answer/10838124), [advanced Drive for desktop](https://support.google.com/drive/answer/16631477), [rclone Mount](https://rclone.org/commands/rclone_mount/), [rclone Bisync](https://rclone.org/bisync/), [rclone Google Drive](https://rclone.org/drive/), and [Google Photos API changes](https://developers.google.com/photos/support/updates).
+
+## Verification notes
+
+- A Personal Google client was used for the native preview. A temporary copy of the local account configuration with an expired access token obtained a fresh token and returned the same account profile. The original configuration stayed unchanged.
+- The native desktop session and a private mount namespace both passed a read-only FUSE test. A restricted shell with `NoNewPrivs` set could not use the FUSE mount helper. Launch from the desktop or use the WebDAV option when a shell blocks mounting.
+- The live tests used metadata requests. They did not open personal documents or write to Drive. The WebDAV test verified both anonymous rejection and authenticated access. The standalone Flatpak has a separate account store and needs its own sign-in.
+- The private builds include the app registration. User access and refresh tokens stay in the local account directory. Keep private builds out of public downloads.
 
 ## Distribution
 
