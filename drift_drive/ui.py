@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from . import APP_ID, VERSION
+from . import integration
 from .backend import Cancelled, drive_url
 from .computers import COMPUTERS_URL, PREFIX, discover, root_id
 from .model import Account, FolderTask
@@ -803,6 +804,48 @@ class Window(Adw.ApplicationWindow):
                                                      lambda cmd: self.runtime.engine.lookup(
                                                          account.id, path.get_text(), drive, cmd), found),
                      extra=path)
+
+    def file_action(self, verb, path):
+        try:
+            location, remote = integration.find(self.runtime, path)
+            account = next(a for a in self.store.accounts if a.id == location.account)
+        except (ValueError, StopIteration):
+            self.toast("Choose an item in a connected Drift Drive folder.")
+            return
+        self.choose_account(account)
+        drive, job = location.drive, location.job
+        if verb == "pin" and remote and location.kind == "stream":
+            self.ask_pin(account, drive, remote)
+        elif verb == "unpin" and location.kind == "pin" and Path(path) == location.path:
+            self.remove_job(job)
+        elif verb == "offline" and location.kind == "pin":
+            local = pin_path(self.store, job) / Path(path).relative_to(location.path)
+            if local.exists():
+                self.open_uri(local.as_uri())
+            else:
+                self.toast("The offline copy is still downloading.")
+        elif verb == "sync" and job:
+            if not self.runtime.sync_job(job):
+                self.toast("A transfer is running or sync is paused.")
+        elif verb in ("open", "share", "copy"):
+            def done(item, error):
+                if error:
+                    self.toast(str(error))
+                    return
+                key = item.get("OrigID") or item.get("ID") or ""
+                if not re.fullmatch(r"[\w-]+", key):
+                    self.toast("This item has no shareable Drive link yet.")
+                    return
+                if verb == "copy":
+                    self.copy("Copied Drive link.", drive_url(file_id=key))
+                else:
+                    self.open_uri(drive_url(account.email, key))
+
+            if not remote:
+                done({"ID": root_id(drive) or drive or "root"}, None)
+            elif not self.runtime.background(("lookup", account.id),
+                     lambda cmd: self.runtime.engine.lookup(account.id, remote, drive, cmd), done):
+                self.toast("Wait for the current lookup to finish.")
 
     def preferences(self):
         content = box(spacing=10)

@@ -3,11 +3,12 @@ pkgname=drift-drive-git
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Independent desktop client for streaming and syncing Google Drive'
-arch=('any')
+arch=('x86_64' 'aarch64')
 url='https://github.com/zombi-dev/DriftDrive'
 license=('MIT')
 depends=('python' 'python-gobject' 'gtk4' 'libadwaita>=1.6' 'rclone>=1.76' 'fuse3')
-makedepends=('git')
+makedepends=('git' 'cmake' 'kio')
+optdepends=('dolphin: status overlays and file actions on KDE')
 provides=('drift-drive')
 conflicts=('drift-drive')
 source=("drift-drive::git+${url}.git")
@@ -20,6 +21,12 @@ pkgver() {
   printf '%s.r%s.g%s' "$version" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
+build() {
+  cd drift-drive
+  cmake -S dolphin -B build/dolphin -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build/dolphin
+}
+
 check() {
   cd drift-drive
   make test
@@ -28,4 +35,5 @@ check() {
 package() {
   cd drift-drive
   make install PREFIX=/usr DESTDIR="$pkgdir"
+  DESTDIR="$pkgdir" cmake --install build/dolphin
 }

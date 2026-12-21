@@ -1,0 +1,7 @@
+{
+    "KPlugin": {
+        "Name": "Drift Drive",
+        "Icon": "io.github.zombi_dev.DriftDrive",
+        "MimeTypes": ["application/octet-stream", "inode/directory"]
+    }
+}

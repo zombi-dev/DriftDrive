@@ -7,6 +7,7 @@ import signal
 from gi.repository import Adw, Gio, GLib
 
 from . import APP_ID, VERSION
+from . import integration
 from .model import Store
 from .runtime import Runtime
 from .ui import Window
@@ -67,6 +68,8 @@ class Application(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.add_main_option("background", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              "Start without opening the window", None)
+        for name, description in (("drive-action", "File manager action"), ("local-path", "Selected item")):
+            self.add_main_option(name, 0, GLib.OptionFlags.NONE, GLib.OptionArg.STRING, description, None)
         self.window = None
         self.runtime = None
         self.tray = None
@@ -92,6 +95,7 @@ class Application(Adw.Application):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, self.on_signal)
         self.hold()
         if self.runtime:
+            integration.publish(self.runtime)
             for account in self.store.accounts:
                 if account.auto_stream:
                     self.runtime.start_stream(account)
@@ -103,7 +107,15 @@ class Application(Adw.Application):
         return GLib.SOURCE_CONTINUE
 
     def do_command_line(self, args):
-        if not args.get_options_dict().contains("background") or self.startup_error:
+        options = args.get_options_dict()
+        if options.contains("drive-action") and self.runtime:
+            self.activate()
+            action = options.lookup_value("drive-action", None).unpack()
+            value = options.lookup_value("local-path", None)
+            if not value:
+                return 2
+            self.window.file_action(action, value.unpack())
+        elif not options.contains("background") or self.startup_error:
             self.activate()
         return 0
 
@@ -113,6 +125,8 @@ class Application(Adw.Application):
         self.window.present()
 
     def refresh(self):
+        if self.runtime:
+            integration.publish(self.runtime)
         if self.window:
             self.window.render()
 
@@ -126,6 +140,7 @@ class Application(Adw.Application):
         except OSError as exc:
             self.toast(f"Could not save settings. {exc}")
             return False
+        integration.publish(self.runtime)
         return True
 
     def preferences(self):
@@ -144,6 +159,8 @@ class Application(Adw.Application):
             self.quit()
 
     def do_shutdown(self):
+        if self.runtime:
+            integration.publish(self.runtime, clear=True)
         if self.tray:
             self.tray.close()
         Adw.Application.do_shutdown(self)
