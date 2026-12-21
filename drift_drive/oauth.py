@@ -28,6 +28,8 @@ class Client:
 
 def load_client(path):
     try:
+        if not Path(path).is_file():
+            raise FileNotFoundError
         with Path(path).open("rb") as file:
             contents = file.read(65537)
         if len(contents) > 65536:
@@ -39,18 +41,26 @@ def load_client(path):
         if not re.fullmatch(r"[A-Za-z0-9_.-]+", client.secret):
             raise ValueError
     except FileNotFoundError as exc:
-        raise RuntimeError("This build is awaiting Drift Drive’s Google sign-in registration.") from exc
+        raise RuntimeError("Choose the OAuth JSON file downloaded from Google Cloud.") from exc
     except (KeyError, ValueError, TypeError) as exc:
-        raise RuntimeError("This build has invalid Google Desktop sign-in settings.") from exc
+        raise RuntimeError("Choose a Google OAuth client JSON for the Desktop app type.") from exc
     return client
 
 
-def stage_client(source, destination):
-    """Only ship the Desktop registration fields that the app actually uses."""
+def desktop_settings(source):
+    """Keep only the two fields used for desktop authorization."""
     client = load_client(source)
     settings = {"installed": {"client_id": client.identifier, "client_secret": client.secret}}
+    return json.dumps(settings) + "\n"
+
+
+def import_client(store, source):
+    store.write_private(store.config / "oauth-client.json", desktop_settings(source))
+
+
+def stage_client(source, destination):
     path = Path(destination)
-    path.write_text(json.dumps(settings) + "\n", encoding="utf-8")
+    path.write_text(desktop_settings(source), encoding="utf-8")
     path.chmod(0o644)
 
 

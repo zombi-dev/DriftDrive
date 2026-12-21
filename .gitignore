@@ -1,6 +1,11 @@
 /.directory
-/oauth-client.json
+oauth-client.json
 client_secret*.json
+credentials.json
+drive.conf
+photos.conf
+*.flatpak
+*.pkg.tar.zst
 /build/
 /dist/
 /packaging/aur/*.pkg.tar.*

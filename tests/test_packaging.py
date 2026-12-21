@@ -6,7 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
-from drift_drive.oauth import load_client
+from drift_drive.model import Store
+from drift_drive.oauth import import_client, load_client
 
 
 class PackagingTests(unittest.TestCase):
@@ -41,6 +42,29 @@ class PackagingTests(unittest.TestCase):
     def test_personal_registration_stays_in_checkout_by_default(self):
         self.assertFalse(self.stage().exists())
         self.assertEqual(load_client(self.client).identifier, self.settings["client_id"])
+
+    def test_import_is_private_and_independent_of_the_download(self):
+        store = Store(self.checkout / "profile", self.checkout / "data", self.checkout / "cache")
+        import_client(store, self.client)
+        self.client.unlink()
+        saved = store.config / "oauth-client.json"
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(saved.read_text()), {"installed": self.settings})
+        self.assertEqual(load_client(saved).identifier, self.settings["client_id"])
+        self.assertFalse(store.accounts)
+        self.assertFalse(store.tasks)
+        self.assertFalse(self.stage().exists())
+
+    def test_invalid_import_preserves_previous_registration(self):
+        store = Store(self.checkout / "profile", self.checkout / "data", self.checkout / "cache")
+        import_client(store, self.client)
+        saved = store.config / "oauth-client.json"
+        for value in ('{"web": {}}', '{"type":"service_account"}', 'bad json', ' ' * 65537):
+            with self.subTest(value=value[:24]):
+                self.client.write_text(value)
+                with self.assertRaisesRegex(RuntimeError, "Desktop app"):
+                    import_client(store, self.client)
+                self.assertEqual(json.loads(saved.read_text()), {"installed": self.settings})
 
     def test_explicit_build_only_includes_desktop_fields(self):
         staged = self.stage(explicit=True)

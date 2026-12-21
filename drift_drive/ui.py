@@ -11,9 +11,11 @@ from . import integration
 from .backend import Cancelled, drive_url
 from .computers import COMPUTERS_URL, PREFIX, discover, root_id
 from .model import Account, BACKUP_FOLDER, FolderTask, device_name, overlaps
+from .oauth import import_client
 from .pins import pin_path
 
 CLIENT_SETTINGS = Path(__file__).resolve().parents[1] / "oauth-client.json"
+SETUP_GUIDE = "https://github.com/zombi-dev/DriftDrive/blob/main/docs/google-setup.md"
 TYPES = {
     "mirror": "Two-way mirror",
     "backup": "Drive backup",
@@ -199,16 +201,31 @@ class Window(Adw.ApplicationWindow):
                 connect.add_css_class("account-current")
             connect.connect("clicked", lambda _, item=account: self.choose_account(item))
             self.sidebar.append(connect)
-        self.sidebar.append(button("Sign in with Google", self.sign_in))
+        configured = self.client_path().is_file()
+        if configured:
+            self.sidebar.append(button("Sign in with Google", self.sign_in))
+        else:
+            self.sidebar.append(button("Import JSON", self.choose_client))
 
         account = self.active()
         if not account:
-            empty = Adw.StatusPage(title="Connect your Google Drive",
-                                   description="Stream files on demand, mirror folders for offline work, "
-                                               "or back up folders from this computer.",
-                                   icon_name=APP_ID)
+            empty = Adw.StatusPage(icon_name=APP_ID)
             empty.set_vexpand(True)
-            empty.set_child(button("Sign in with Google", self.sign_in, "suggested-action"))
+            actions = box(spacing=8, halign=Gtk.Align.CENTER)
+            if configured:
+                empty.set_title("Connect your Google Drive")
+                empty.set_description("Stream files on demand, mirror folders for offline work, "
+                                      "or back up folders from this computer.")
+                actions.append(button("Sign in with Google", self.sign_in, "suggested-action"))
+                if not CLIENT_SETTINGS.is_file():
+                    actions.append(button("Replace OAuth JSON", self.choose_client, "flat"))
+            else:
+                empty.set_title("Set up Google Drive")
+                empty.set_description("Create a Desktop app OAuth client in Google Cloud. "
+                                      "Import its JSON file once, then sign in with Google.")
+                actions.append(button("Import JSON", self.choose_client, "suggested-action"))
+                actions.append(Gtk.LinkButton(uri=SETUP_GUIDE, label="Open setup guide"))
+            empty.set_child(actions)
             self.content.append(empty)
             return
         workspace = box(spacing=16, hexpand=True, vexpand=True)
@@ -639,6 +656,25 @@ class Window(Adw.ApplicationWindow):
         else:
             picker.open(self, None, selected)
 
+    def client_path(self):
+        if CLIENT_SETTINGS.is_file():
+            return CLIENT_SETTINGS
+        return self.store.config / "oauth-client.json"
+
+    def choose_client(self, then=None):
+        def picked(path):
+            try:
+                import_client(self.store, path)
+            except (OSError, RuntimeError) as exc:
+                self.toast(str(exc))
+                return
+            self.render()
+            self.toast("Desktop OAuth client saved for future sign-ins.")
+            if then:
+                then()
+
+        self.choose_file("Import Desktop app OAuth JSON", picked)
+
     def sign_in(self, account=None, photos=False, then=None):
         if any(key[0] == "signin" for key in self.runtime.operations):
             self.toast("Finish the current Google sign-in first.")
@@ -646,8 +682,9 @@ class Window(Adw.ApplicationWindow):
         if account and not photos and self.runtime.account_busy(account):
             self.toast("Stop this account’s streams and transfers before signing in again.")
             return
-        if not CLIENT_SETTINGS.is_file():
-            self.toast("This build is awaiting Drift Drive’s Google sign-in registration.")
+        settings = self.client_path()
+        if not settings.is_file():
+            self.choose_client(lambda: self.sign_in(account, photos, then))
             return
         item = account or Account(label="Google Drive")
         signin = ("signin", item.id)
@@ -697,7 +734,7 @@ class Window(Adw.ApplicationWindow):
         waiting.connect("response", cancel)
         self.runtime.background(signin,
                                 lambda cmd: self.runtime.engine.authenticate(
-                                    item, CLIENT_SETTINGS, cmd, browser, photos),
+                                    item, settings, cmd, browser, photos),
                                 finished)
         waiting.present(self)
 
@@ -970,6 +1007,12 @@ class Window(Adw.ApplicationWindow):
         group.add(interval)
         group.add(cache)
         content.append(group)
+        if not CLIENT_SETTINGS.is_file():
+            client = section("Google sign-in")
+            client.add(row("Desktop OAuth client", "Changes apply to future sign-ins.",
+                           button("Import JSON", self.choose_client),
+                           Gtk.LinkButton(uri=SETUP_GUIDE, label="Setup guide")))
+            content.append(client)
 
         def save():
             self.store.interval = int(interval.get_value())
