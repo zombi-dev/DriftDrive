@@ -2,7 +2,7 @@
 
 Drift Drive is an independent Linux desktop client for Google Drive. It uses GTK and libadwaita for the desktop interface and rclone for caching, transfers and filesystem access.
 
-The private CachyOS preview has connected to Google Drive with a Personal desktop registration. Live checks covered account identity, token renewal, storage usage, shared-drive discovery and read-only streaming. Generated test files also passed live two-way sync in My Drive and inside an existing Google Computers folder. See the [verification notes](docs/compatibility.md) for the remaining gaps.
+The private CachyOS preview has connected to Google Drive and Google Photos with a Personal desktop registration. Live checks covered account identity, token renewal, storage usage, shared-drive discovery and read-only streaming. Generated test files passed live two-way sync in My Drive and inside an existing Google Computers folder. A separate Photos test uploaded one generated image and verified it in the album. See the [verification notes](docs/compatibility.md) for the remaining gaps.
 
 ## Use a configured build
 
@@ -66,7 +66,7 @@ Native builds present streaming drives as FUSE folders. The Flatpak and the nati
 - **Two-way mirror** starts in an empty local folder. Changes and deletions propagate in both directions. In a conflict, both versions are retained. Drift Drive checks that both sides still have the mirror’s marker, limits bulk deletions, and keeps replaced local files in its data directory.
 - **Drive backup** uploads new and changed files. Files deleted locally stay in Drive. The default destination is a folder under `My Drive/Drift Drive Backups`.
 - **Offline copy** stores a copy of a selected file or folder in a normal local directory. A two-way mirror handles offline edits that need to sync back.
-- **Photos backup** requires separate consent under **Folders → Connect Photos**. Select a local folder and an album name. Subfolders can create additional albums. Existing filenames are skipped. Only app-created media is readable through this connection. Removing the workflow leaves uploaded photos in Google Photos.
+- **Photos backup** requires separate consent under **Folders → Connect Photos**. Sign in with the same account as Drive. Connecting alone schedules no uploads. Choose **Add backup**, select a local folder and enter an album name. Subfolders can create additional albums. Existing filenames are skipped, even when the local content changes. Only app-created media is readable through this connection. Removing the workflow leaves uploaded photos in Google Photos.
 
 Google Docs, Sheets and Slides appear as browser shortcuts while streaming. Shared drives are available to accounts that have access. Drive sharing opens in the browser with its existing permissions.
 

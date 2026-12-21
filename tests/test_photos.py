@@ -46,7 +46,7 @@ class PhotosTests(unittest.TestCase):
         self.assertEqual(self.photos.stat().st_mode & 0o777, 0o600)
 
     @unittest.skipUnless(shutil.which('rclone'), 'requires rclone')
-    def test_upload_only_supported_media_and_keep_deleted_items(self):
+    def test_photos_filter_media_and_keep_existing_uploads(self):
         source = self.root / 'camera'
         source.mkdir()
         (source / 'trip').mkdir()
@@ -58,9 +58,17 @@ class PhotosTests(unittest.TestCase):
         self.store.write_private(self.photos, f'[googlephotos]\ntype = alias\nremote = {target}\n')
         job = self.store.add_task(FolderTask(self.account.id, 'photos', str(source), 'Test'))
         self.engine.sync(job)
-        (source / 'image.JPG').unlink()
-        self.engine.sync(job)
         out = target / 'album/Test'
         self.assertEqual((out / 'image.JPG').read_bytes(), b'original')
         self.assertEqual((out / 'trip/video.mp4').read_bytes(), b'video')
         self.assertFalse((out / 'private.txt').exists())
+
+        (source / 'image.JPG').unlink()
+        (source / 'trip/video.mp4').write_bytes(b'changed locally')
+        (source / 'new.png').write_bytes(b'new')
+        self.engine.sync(job)
+        self.assertCountEqual([file.relative_to(out).as_posix() for file in out.rglob('*') if file.is_file()],
+                              ['image.JPG', 'trip/video.mp4', 'new.png'])
+        self.assertEqual((out / 'image.JPG').read_bytes(), b'original')
+        self.assertEqual((out / 'trip/video.mp4').read_bytes(), b'video')
+        self.assertEqual((out / 'new.png').read_bytes(), b'new')
