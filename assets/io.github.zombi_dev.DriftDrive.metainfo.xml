@@ -12,14 +12,19 @@
     <p>Drift Drive connects Google Drive to your Linux desktop. Stream files in
     your file manager, mirror selected locations for offline editing, and schedule
     local folder backups. It supports multiple connections and shared drives.</p>
-    <p>Sign in to Google in your browser. Sandboxed builds stream through a
+    <p>Import your Google Desktop OAuth JSON and sign in through your browser.
+    Sandboxed builds stream through a
     password-protected WebDAV connection to your file manager.</p>
   </description>
   <launchable type="desktop-id">io.github.zombi_dev.DriftDrive.desktop</launchable>
   <url type="homepage">https://github.com/zombi-dev/DriftDrive</url>
   <url type="bugtracker">https://github.com/zombi-dev/DriftDrive/issues</url>
   <content_rating type="oars-1.1"/>
+  <url type="help">https://github.com/zombi-dev/DriftDrive/blob/main/docs/google-setup.md</url>
   <releases>
+    <release version="0.3.1" date="2026-12-21" type="development">
+      <description><p>Import your own Desktop OAuth client on first launch and open the Google setup guide from the app.</p></description>
+    </release>
     <release version="0.3.0" date="2026-12-21" type="development">
       <description><p>Review and schedule one-way backups from this computer to My Drive. Manage existing Google Drive computers separately.</p></description>
     </release>

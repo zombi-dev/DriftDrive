@@ -1,6 +1,6 @@
 pkgbase = drift-drive-git
 	pkgdesc = Independent desktop client for streaming and syncing Google Drive
-	pkgver = 0.3.0
+	pkgver = 0.3.1
 	pkgrel = 1
 	url = https://github.com/zombi-dev/DriftDrive
 	arch = x86_64

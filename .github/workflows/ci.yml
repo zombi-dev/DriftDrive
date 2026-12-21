@@ -9,14 +9,32 @@ jobs:
   arch:
     runs-on: ubuntu-latest
     container: archlinux:base-devel
+    timeout-minutes: 15
     steps:
       - name: Install dependencies
-        run: pacman -Syu --noconfirm --needed git python python-gobject gtk4 libadwaita rclone fuse3 desktop-file-utils appstream
+        run: |
+          pacman -Syu --noconfirm --needed git python python-gobject gtk4 libadwaita rclone fuse3 \
+            desktop-file-utils appstream cmake kio xorg-server-xvfb xorg-xauth ttf-dejavu
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Test and stage the native application
         run: |
           make test
           make install PREFIX=/usr DESTDIR=/tmp/drift-drive-stage
+          test ! -e /tmp/drift-drive-stage/usr/share/drift-drive/oauth-client.json
           /tmp/drift-drive-stage/usr/bin/drift-drive --version
           desktop-file-validate assets/io.github.zombi_dev.DriftDrive.desktop
           appstreamcli validate --no-net assets/io.github.zombi_dev.DriftDrive.metainfo.xml
+      - name: Check first launch and render the GTK screens with sample data
+        run: |
+          GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory PYTHONPATH=. \
+            xvfb-run -a -s "-screen 0 1800x1400x24" dbus-run-session -- \
+            python3 tools/screenshots.py build/screenshots
+      - name: Build and stage the Dolphin plugins
+        run: |
+          cmake -S dolphin -B build/dolphin -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build/dolphin --parallel 2
+          DESTDIR=/tmp/drift-drive-stage cmake --install build/dolphin
+          test -s /tmp/drift-drive-stage/usr/lib/qt6/plugins/kf6/overlayicon/driftoverlay.so
+          test -s /tmp/drift-drive-stage/usr/lib/qt6/plugins/kf6/kfileitemaction/driftactions.so
