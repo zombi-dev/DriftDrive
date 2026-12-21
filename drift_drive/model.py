@@ -1,4 +1,5 @@
 from dataclasses import asdict, dataclass, field
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -64,15 +65,19 @@ class FolderTask:
         validated_id(self.id)
         validated_id(self.account)
         remote_path(self.remote)
-        if self.mode not in {"mirror", "backup", "offline", "file", "photos"}:
+        if self.mode not in {"mirror", "backup", "offline", "file", "photos", "pin", "pin_folder"}:
             raise ValueError("Unknown folder workflow.")
         if root_id(self.drive):
             if self.mode in {"mirror", "backup"} and not self.remote:
                 raise ValueError("Choose a folder inside the computer to sync.")
         elif self.drive and not re.fullmatch(r"[A-Za-z0-9_-]+", self.drive):
             raise ValueError("Invalid shared drive ID.")
-        if self.mode in {"backup", "file", "photos"} and not self.remote:
+        if (self.is_pin or self.mode in {"backup", "file", "photos"}) and not self.remote:
             raise ValueError("Choose a destination or file path.")
+
+    @property
+    def is_pin(self):
+        return self.mode in {"pin", "pin_folder"}
 
     @property
     def marker(self):
@@ -136,6 +141,21 @@ class Store:
         return self.config / "accounts" / validated_id(account_id) / (
             "photos.conf" if photos else "drive.conf")
 
+    def offline_root(self, account_id, drive):
+        key = hashlib.sha256(drive.encode()).hexdigest()[:24] if drive else "my-drive"
+        return self.data / "offline" / validated_id(account_id) / key
+
+    def add_pin(self, account, drive, remote, folder):
+        if account not in self.accounts:
+            raise ValueError("Connect the account before pinning a file.")
+        path = self.offline_root(account.id, drive) / remote_path(remote)
+        task = FolderTask(account.id, "pin_folder" if folder else "pin", str(path), remote, drive)
+        if any(job.account == account.id and job.drive == drive and (job.is_pin or job.mode == "mirror")
+               and overlaps(Path(job.remote), Path(remote)) for job in self.tasks):
+            raise ValueError("A pin or two-way mirror already covers part of this path.")
+        self.tasks.append(task)
+        return task
+
     def local_folder(self, value):
         requested = Path(value).expanduser()
         if not requested.is_absolute():
@@ -148,6 +168,8 @@ class Store:
         return path
 
     def add_task(self, task):
+        if task.is_pin:
+            raise ValueError("Use the offline pin action to choose a managed location.")
         if not any(account.id == task.account for account in self.accounts):
             raise ValueError("Select a connected Drive account.")
         local = self.local_folder(task.local)
@@ -158,7 +180,7 @@ class Store:
         if task.mode == "mirror":
             if any(local.iterdir()):
                 raise ValueError("Start a mirror in an empty folder.")
-            if any(other.mode == "mirror" and other.account == task.account
+            if any((other.mode == "mirror" or other.is_pin) and other.account == task.account
                    and other.drive == task.drive and overlaps(Path(other.remote), Path(task.remote))
                    for other in self.tasks):
                 raise ValueError("This Drive folder overlaps an existing mirror.")

@@ -127,7 +127,7 @@ class Runtime:
             return base / "Computers" / f"{name[:48]}-{folder[-8:]}"
         return base / leaf
 
-    def start_stream(self, account, drive="", use_webdav=False):
+    def start_stream(self, account, drive="", use_webdav=False, offline=False):
         webdav = self.is_flatpak or use_webdav
         key = (account.id, drive)
         if key in self.streams:
@@ -137,7 +137,7 @@ class Runtime:
         def start(_):
             if folder and (not account.mount or drive):
                 folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-            return self.engine.stream(account, drive, folder, webdav)
+            return self.engine.stream(account, drive, folder, webdav, offline)
 
         def finished(stream, error):
             if error:

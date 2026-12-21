@@ -11,6 +11,7 @@ from . import APP_ID, VERSION
 from .backend import Cancelled, drive_url
 from .computers import COMPUTERS_URL, PREFIX, discover, root_id
 from .model import Account, FolderTask
+from .pins import pin_path
 
 CLIENT_SETTINGS = Path(__file__).resolve().parents[1] / "oauth-client.json"
 TYPES = {
@@ -19,6 +20,8 @@ TYPES = {
     "offline": "Offline folder copy",
     "file": "Offline file copy",
     "photos": "Photos backup",
+    "pin": "Pinned file",
+    "pin_folder": "Pinned folder",
 }
 
 CSS = """
@@ -351,6 +354,8 @@ class Window(Adw.ApplicationWindow):
         stream = self.runtime.streams.get(key)
         connecting = ("mount", key) in self.runtime.operations
         if stream and stream.ready:
+            if stream.offline:
+                group.add(row("Offline view", "Only downloaded pins are shown. Open a pin under Folders to edit it."))
             if stream.webdav:
                 group.add(row("WebDAV is streaming", stream.uri,
                               button("Connection details", lambda: self.webdav(stream)),
@@ -372,6 +377,12 @@ class Window(Adw.ApplicationWindow):
         if not drive and not self.runtime.is_flatpak and stream is None and not connecting:
             group.add(row("Mount folder", str(self.runtime.default_mount(account, "")),
                           button("Change", lambda: self.set_mount(account))))
+        pinned = [j for j in self.store.tasks if j.account == account.id and j.drive == drive and j.is_pin]
+        pin_actions = [button("Pin by path", lambda: self.ask_pin(account, drive))]
+        if not stream and not connecting and any(job.ready for job in pinned):
+            pin_actions.append(button("Mount offline", lambda: self.runtime.start_stream(
+                account, drive, offline=True)))
+        group.add(row("Available offline", f"{len(pinned)} pinned. Manage local copies in Folders.", *pin_actions))
         panel.append(group)
 
         account_group = section("Account")
@@ -398,6 +409,38 @@ class Window(Adw.ApplicationWindow):
         panel.append(account_group)
         return panel
 
+    def ask_pin(self, account, drive, name=""):
+        field = Gtk.Entry(placeholder_text="Path from the selected drive", text=name)
+        self.confirm("Make available offline", "Download this file or folder. Edits to existing "
+                     "offline files sync when connected. Conflicting edits are kept for review. "
+                     "Google Docs, Sheets and Slides require a browser.", "Pin",
+                     lambda: self.pin(account, drive, field.get_text()), extra=field)
+
+    def pin(self, account, drive, name):
+        if not name:
+            self.toast("Choose a file or folder inside the drive.")
+            return
+
+        def checked(info, error):
+            if error:
+                self.toast(str(error))
+                return
+            try:
+                job = self.store.add_pin(account, drive, name, info["IsDir"])
+            except ValueError as exc:
+                self.toast(str(exc))
+                return
+            if not self.app.save():
+                self.store.tasks.remove(job)
+                return
+            self.runtime.sync_job(job)
+            self.toast("Pin added. Check Folders for download status.")
+            self.render()
+
+        if not self.runtime.background(("lookup", account.id),
+                lambda cmd: self.runtime.engine.lookup(account.id, name, drive, cmd), checked):
+            self.toast("Wait for the current lookup to finish.")
+
     def folders_page(self, account):
         panel = box(spacing=16)
         controls = box(False, 8)
@@ -418,15 +461,15 @@ class Window(Adw.ApplicationWindow):
                 tag = "Last synced " + datetime.fromisoformat(job.last_ok).astimezone().strftime("%H:%M %d %b")
             subtitle = f"{TYPES[job.mode]}  •  {job.remote or 'My Drive'}\n{tag}"
             item = Adw.ExpanderRow(title=Path(job.local).name, subtitle=subtitle, use_markup=False)
-            item.add_row(row("Local folder", job.local,
-                             icon_button("folder-open-symbolic", "Open folder",
+            item.add_row(row("Offline copy" if job.is_pin else "Local folder", job.local,
+                             icon_button("folder-open-symbolic", "Open offline copy" if job.is_pin else "Open folder",
                                          lambda current=job: self.open_uri(Path(current.local).as_uri()))))
             if job.id in self.runtime.failures:
                 item.add_row(row("Latest error", self.runtime.failures[job.id]))
             item.add_row(row("Workflow controls", "",
                              button("Pause" if job.enabled else "Resume", lambda current=job: self.toggle_job(current)),
                              button("Stop" if running else "Run now", lambda current=job: self.run_job(current)),
-                             button("Remove", lambda current=job: self.remove_job(current))))
+                             button("Unpin" if job.is_pin else "Remove", lambda current=job: self.remove_job(current))))
             group.add(item)
         panel.append(group)
         return panel
@@ -557,8 +600,8 @@ class Window(Adw.ApplicationWindow):
     def add_job(self, account, initial="mirror", selected_drive=None):
         content = box(spacing=13)
         group = section("What should Drift Drive do?")
-        modes = list(TYPES)
-        kind = Adw.ComboRow(title="Workflow", model=Gtk.StringList.new(list(TYPES.values())),
+        modes = [mode for mode in TYPES if mode not in ("pin", "pin_folder")]
+        kind = Adw.ComboRow(title="Workflow", model=Gtk.StringList.new([TYPES[m] for m in modes]),
                             selected=modes.index(initial))
         group.add(kind)
         options = self.targets(account, shared=False)
@@ -661,10 +704,26 @@ class Window(Adw.ApplicationWindow):
             return
 
         def remove():
+            if ("sync", job.id) in self.runtime.operations:
+                self.toast("Wait for the transfer to finish.")
+                return
+            if job.is_pin:
+                try:
+                    path = pin_path(self.store, job)
+                    if path.exists():
+                        Gio.File.new_for_path(str(path)).trash(None)
+                except (OSError, ValueError, GLib.Error) as exc:
+                    self.toast(str(exc))
+                    return
             self.store.tasks.remove(job)
+            self.runtime.next_run.pop(job.id, None)
             self.app.save()
             self.render()
 
+        if job.is_pin:
+            self.confirm("Remove offline pin?", "The local copy, including any pending edits, moves to Trash. "
+                         "Google Drive files are unchanged.", "Unpin", remove, destructive=True)
+            return
         self.confirm("Remove this workflow?", "Files and recovery copies stay where they are.",
                      "Remove workflow", remove, destructive=True)
 

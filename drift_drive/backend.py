@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 
 from .computers import root_id
 from .model import overlaps, remote_path
+from .pins import sync_pin
 from .oauth import DRIVE_SCOPE, PHOTOS_SCOPES, account_profile, authorize, load_client
 
 
@@ -175,6 +176,8 @@ class Rclone:
 
     def sync(self, job, command=None, log=lambda line: None):
         command = command or Command()
+        if job.is_pin:
+            return sync_pin(self, job, command, log)
         local = self.store.local_folder(job.local)
         if local != Path(job.local):
             raise ValueError("The saved folder now points somewhere else. Add it again to continue.")
@@ -231,14 +234,14 @@ class Rclone:
             argv += ["--resync-mode", "path2"]
         self.transfer(self.argv(job.account, *argv, *common), command, log)
 
-    def stream(self, account, drive, folder, webdav=False):
+    def stream(self, account, drive, folder, webdav=False, offline=False):
         if not webdav:
             folder = self.store.local_folder(folder)
             if os.path.ismount(folder) or any(folder.iterdir()):
                 raise ValueError("Choose an empty folder for the streaming drive.")
             if any(overlaps(folder, Path(task.local)) for task in self.store.tasks):
                 raise ValueError("Choose a folder outside your sync and backup folders.")
-        return Stream(self, account, drive, folder, webdav)
+        return Stream(self, account, drive, folder, webdav, offline)
 
 
 class UnixHTTP(http.client.HTTPConnection):
@@ -253,10 +256,11 @@ class UnixHTTP(http.client.HTTPConnection):
 
 
 class Stream:
-    def __init__(self, engine, account, drive, folder, webdav):
+    def __init__(self, engine, account, drive, folder, webdav, offline=False):
         self.engine = engine
         self.folder = Path(folder) if folder else None
         self.webdav = webdav
+        self.offline = offline
         self.port = None
         self.password = secrets.token_urlsafe(24) if webdav else ""
         self.lines = deque(maxlen=80)
@@ -272,15 +276,23 @@ class Stream:
                    "--rc", "--rc-addr", f"unix://{self.socket_path}", "--rc-no-auth", "--umask", "077",
                    *DRIVE_SHORTCUT_FLAGS, "--drive-use-trash",
                    *engine.drive_flags(drive)]
-        if drive == "shared-with-me":
+        source = "drive:"
+        if offline:
+            source = str(engine.store.offline_root(account.id, drive))
+            if not Path(source).is_dir():
+                self.temp.cleanup()
+                raise ValueError("Finish downloading an offline pin first.")
+            options = ["--vfs-cache-mode", "off", "--dir-cache-time", "2s", "--log-level", "INFO",
+                       "--rc", "--rc-addr", f"unix://{self.socket_path}", "--rc-no-auth", "--umask", "077"]
+        if drive == "shared-with-me" or offline:
             options += ["--read-only"]
         if webdav:
             auth = Path(self.temp.name) / "htpasswd"
             digest = base64.b64encode(hashlib.sha1(self.password.encode()).digest()).decode()
             engine.store.write_private(auth, f"drift:{{SHA}}{digest}\n")
-            action = ["serve", "webdav", "drive:", "--addr", "127.0.0.1:0", "--htpasswd", str(auth)]
+            action = ["serve", "webdav", source, "--addr", "127.0.0.1:0", "--htpasswd", str(auth)]
         else:
-            action = ["mount", "drive:", str(self.folder)]
+            action = ["mount", source, str(self.folder)]
         try:
             self.process = self.command.start(engine.argv(account.id, *action, *options),
                                               engine.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
