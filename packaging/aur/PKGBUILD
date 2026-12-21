@@ -1,6 +1,6 @@
 # Maintainer: zombi-dev
 pkgname=drift-drive-git
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='Independent desktop client for streaming and syncing Google Drive'
 arch=('x86_64' 'aarch64')

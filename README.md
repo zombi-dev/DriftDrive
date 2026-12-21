@@ -12,11 +12,21 @@ The private CachyOS preview has connected to Google Drive and Google Photos with
 
 ## Computers
 
-Open **Computers** and choose **Find computers**. The app searches folder metadata and offers parentless folders owned by the signed-in account, excluding My Drive itself. Confirm the matches against the [Computers view](https://drive.google.com/drive/computers). If a device is missing, copy its top-level folder URL into **Add link**.
+### Back up this Linux computer to My Drive
+
+Open **Computers → This computer → Add backup**. Choose a local folder, review the Google account and destination, then select **Start backup**. Canceling leaves the folder unscheduled. If sync is paused, the first upload waits until you resume.
+
+The destination is `My Drive / Drift Drive Backups / <hostname> (<short ID>) / <folder>`. The short ID distinguishes installations with the same hostname. Drift Drive remembers the destination and numbers folders with the same name when both are scheduled. This optional backup creates ordinary folders in My Drive. It does not register a new device with Google.
+
+New and changed files upload while Drift Drive runs. Deleting a local file keeps its backup. Cloud changes stay in Drive. Expand a backup under **This computer** or **Folders** to pause, run, remove or open it in Drive after its first successful upload. Removing a backup stops scheduling and keeps both copies.
+
+### Connect an existing Google Drive computer
+
+Open **Computers → Google Drive Computers** and choose **Find computers**. The app searches folder metadata and offers parentless folders owned by the signed-in account, excluding My Drive itself. Confirm the matches against the [Computers view](https://drive.google.com/drive/computers). If a device is missing, copy its top-level folder URL into **Add link**.
 
 Choose **Browse** to stream that device. Expand a device and select **Choose folder** to mirror, back up or pin an existing subfolder. Sync changes can reach the other computer. Unlinking a computer removes its local connection only.
 
-The [Drive API](https://developers.google.com/workspace/drive/api/reference/rest/v3) does not document a method to register a new computer. Creating a folder without a parent places it in [My Drive](https://developers.google.com/workspace/drive/api/reference/rest/v3/files). A new computer must already be registered in Google Drive before this client can link to it.
+The [Drive API](https://developers.google.com/workspace/drive/api/reference/rest/v3) does not document a method to register a new computer. Creating a folder without a parent places it in [My Drive](https://developers.google.com/workspace/drive/api/reference/rest/v3/files). See the [registration test](docs/compatibility.md#new-computer-registration) for the results on a live account.
 
 ## Offline pins and Dolphin
 
