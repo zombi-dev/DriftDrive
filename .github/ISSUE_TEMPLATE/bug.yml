@@ -1,0 +1,37 @@
+name: Bug report
+description: Report an issue with setup, file operations or the Linux desktop.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue will be public. Remove account details, personal paths, Drive links and credentials.
+        For sign-in help, check [the setup guide](https://github.com/zombi-dev/DriftDrive/blob/main/docs/google-setup.md) first.
+  - type: input
+    id: environment
+    attributes:
+      label: Version, package, distribution and desktop
+      placeholder: "0.3.1, Arch package, CachyOS, KDE Plasma"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it with test files?
+      description: Include the workflow and whether you used FUSE or WebDAV, if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you expect and what happened?
+      description: Include only redacted error messages. Keep private files and links out of screenshots.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed credentials, OAuth JSON, callback URLs, tokens and personal details.
+          required: true

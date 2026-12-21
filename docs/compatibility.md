@@ -39,7 +39,7 @@ Workflow sources [Google Drive for desktop](https://support.google.com/drive/ans
 - **This computer** used a local rclone test destination. Tests covered reviewing without saving, scheduling, edits, retained files after deletion, same-name folders, reopening saved settings, pause and removal. No live cloud backup was scheduled for this check.
 - The native desktop session and a private mount namespace both passed a read-only FUSE test. A restricted shell with `NoNewPrivs` set could not use the FUSE mount helper. Launch from the desktop or use the WebDAV option when a shell blocks mounting.
 - We compared two discovered roots with the signed-in Computers page and verified both under FUSE. Google rejected top-level folder creation. The client exchanged generated text files in isolated folders in My Drive and inside an existing computer folder. Only the test folders were moved to Trash. No pre-existing documents were opened or edited. The WebDAV test verified both anonymous rejection and authenticated access. The standalone Flatpak has a separate account store and needs its own sign-in.
-- The private builds include the app registration. User access and refresh tokens stay in the local account directory. Keep private builds out of public downloads.
+- The live tests used a Personal registration. GitHub packages omit that registration. Use the [Google setup guide](google-setup.md) to connect your account.
 
 Computer discovery uses the supported [folder resources](https://developers.google.com/workspace/drive/api/reference/rest/v3/files) and [rclone root folder selection](https://rclone.org/drive/#root-folder-id). Parentless folders can include other items. Confirm device identity in the Google Drive web view before linking. The [Photos Library API](https://developers.google.com/photos/library/guides/manage-albums) limits operations to app-created content.
 
@@ -56,6 +56,4 @@ The Linux client can connect to existing computers. New registration remains una
 
 ## Distribution
 
-- **GitHub** has local Git history and a CI definition for the native build. The preview remains local at the owner’s request.
-- **Arch and CachyOS** have a local `makepkg` build and an AUR recipe. Public AUR submission needs an upstream repository and an AUR-maintainer account with write access. [AUR submission guidelines](https://wiki.archlinux.org/title/AUR_submission_guidelines)
-- **Flatpak** has a local standalone bundle. Flathub requires a human-authored submission manifest, disclosure of AI-generated material, and a human-submitted pull request. [Flathub requirements](https://docs.flathub.org/docs/for-app-authors/requirements#generative-ai-policy)
+The [GitHub preview](https://github.com/zombi-dev/DriftDrive/releases) includes an x86_64 Arch package and a standalone x86_64 Flatpak. The [Arch recipe](../packaging/aur/) can also build from the default branch. There is no AUR or Flathub listing. See [the build instructions](../CONTRIBUTING.md) for other configurations.
