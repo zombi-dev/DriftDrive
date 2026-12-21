@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import base64
@@ -23,7 +23,7 @@ PHOTOS_SCOPES = (
 @dataclass(frozen=True)
 class Client:
     identifier: str
-    secret: str
+    secret: str = field(repr=False)
 
 
 def load_client(path):
@@ -43,6 +43,15 @@ def load_client(path):
     except (KeyError, ValueError, TypeError) as exc:
         raise RuntimeError("This build has invalid Google Desktop sign-in settings.") from exc
     return client
+
+
+def stage_client(source, destination):
+    """Only ship the Desktop registration fields that the app actually uses."""
+    client = load_client(source)
+    settings = {"installed": {"client_id": client.identifier, "client_secret": client.secret}}
+    path = Path(destination)
+    path.write_text(json.dumps(settings) + "\n", encoding="utf-8")
+    path.chmod(0o644)
 
 
 def request_json(host, method, path, *, form=None, access=None):

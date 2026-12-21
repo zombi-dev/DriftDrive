@@ -1,5 +1,6 @@
 /.directory
 /oauth-client.json
+client_secret*.json
 /build/
 /dist/
 /packaging/aur/*.pkg.tar.*

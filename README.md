@@ -38,11 +38,17 @@ Native builds present streaming drives as FUSE folders. The Flatpak and the nati
 
 Google Docs, Sheets and Slides appear as browser shortcuts while streaming. Shared drives are available to accounts that have access. Drive sharing opens in the browser with its existing permissions.
 
+## Personal preview sign-in
+
+For a single account, use [Google’s Personal onboarding](https://console.cloud.google.com/auth/overview/personal) and select **Desktop app**. Enable the Google Drive API in that same project. Only the creator can sign in. [Google’s audience rules](https://support.google.com/cloud/answer/15544987?hl=en) require a separate project for a future public release.
+
+For development, save the Desktop JSON as `oauth-client.json` at the checkout root with owner-only permissions. The launcher reads it directly. Git ignores it and a default package build leaves it out. Keep any packages built with the Personal client private.
+
 ## Release sign-in
 
 The project maintainer registers a Google OAuth Desktop client for Drift Drive and enables the Drive API. Enable the Photos Library API for Photos backup. The app requests public Drive and Photos scopes with Google’s browser consent screens. Google classifies whole-Drive access as restricted and requires verification for public distribution.
 
-The maintainer can supply the Desktop client configuration as `OAUTH_CLIENT_FILE` to `make install` or export that variable for the Flatpak builder. It stages the configuration into the application. For local development, the ignored `oauth-client.json` at the repository root provides the same input. Users of an appropriately configured release only sign in and grant access. Build credentials and user account tokens belong outside the public source history.
+The maintainer explicitly sets `OAUTH_CLIENT_FILE` to the absolute path of the Desktop JSON for `make install` or the Flatpak builder. Use a clean staging directory. Only the client ID and client secret are included. Anyone who has the package can read both values. Users of a configured release only sign in and grant access. Keep registrations and account tokens out of source control.
 
 [Google desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) · [Drive scope requirements](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) · [Photos authorization](https://developers.google.com/photos/overview/authorization)
 
