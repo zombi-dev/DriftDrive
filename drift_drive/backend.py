@@ -16,6 +16,7 @@ import tempfile
 from threading import Lock, Thread
 from urllib.parse import urlencode
 
+from .computers import root_id
 from .model import overlaps, remote_path
 from .oauth import DRIVE_SCOPE, PHOTOS_SCOPES, account_profile, authorize, load_client
 
@@ -133,12 +134,25 @@ class Rclone:
         return drives, quota
 
     def lookup(self, account_id, path, drive, command):
-        return self.query(self.argv(account_id, "lsjson", f"drive:{remote_path(path)}", "--stat",
-                                    *self.drive_flags(drive), *DRIVE_SHORTCUT_FLAGS),
-                          command)
+        flags = [*self.drive_flags(drive), *DRIVE_SHORTCUT_FLAGS]
+        info = self.query(self.argv(account_id, "lsjson", f"drive:{remote_path(path)}", "--stat",
+                                    *flags), command)
+        # rclone's --stat treats a directory as a new root, omitting its
+        # name and ID. Query its parent before returning a shareable link.
+        if path and info.get("IsDir") and not info.get("ID"):
+            parent, _, name = path.rpartition("/")
+            children = self.query(self.argv(account_id, "lsjson", f"drive:{parent}", "--dirs-only",
+                                            "--max-depth", "1", *flags), command)
+            matching = [entry for entry in children if entry.get("Name") == name]
+            if len(matching) != 1:
+                raise RuntimeError("Drive must contain exactly one folder with this name.")
+            return matching[0]
+        return info
 
     @staticmethod
     def drive_flags(drive):
+        if folder := root_id(drive):
+            return ["--drive-root-folder-id", folder]
         if drive == "shared-with-me":
             return ["--drive-shared-with-me"]
         return ["--drive-team-drive", drive] if drive else []
@@ -170,6 +184,11 @@ class Rclone:
                   "--contimeout", "15s", "--timeout", "90s"]
         if not photos:
             common += ["--drive-use-trash", "--drive-skip-gdocs", *self.drive_flags(job.drive)]
+        if root_id(job.drive) and job.mode in {"mirror", "backup"}:
+            top = job.remote.split("/", 1)[0]
+            entry = self.lookup(job.account, top, job.drive, command)
+            if not entry.get("IsDir") or not entry.get("ID"):
+                raise RuntimeError("Choose an existing folder on the selected computer.")
         if job.mode == "mirror":
             self.mirror(job, local, remote, common, command, log)
             return

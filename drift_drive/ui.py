@@ -3,11 +3,13 @@ import os
 from pathlib import Path
 import re
 import socket
+from urllib.parse import urlencode
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from . import APP_ID, VERSION
 from .backend import Cancelled, drive_url
+from .computers import COMPUTERS_URL, PREFIX, discover, root_id
 from .model import Account, FolderTask
 
 CLIENT_SETTINGS = Path(__file__).resolve().parents[1] / "oauth-client.json"
@@ -219,6 +221,7 @@ class Window(Adw.ApplicationWindow):
         stack = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
         for name, tab_title, page in (
             ("drive", "Drive", self.drive_page(account)),
+            ("computers", "Computers", self.computers_page(account)),
             ("folders", "Folders", self.folders_page(account)),
             ("activity", "Activity", self.activity_page()),
         ):
@@ -240,7 +243,91 @@ class Window(Adw.ApplicationWindow):
             options.append(("shared-with-me", "Shared with me (read-only)"))
         options += [(item["id"], item["name"]) for item in drives
                     if isinstance(item.get("id"), str) and isinstance(item.get("name"), str)]
+        options += [(PREFIX + key, f"Computers / {name}") for key, name in account.computers.items()]
         return options
+
+    def computers_page(self, account):
+        panel = box(spacing=14)
+        group = section("Computers", "Use existing computers in Google Drive. Google requires its desktop "
+                        "client to register a new device. Select a folder inside a computer to sync changes.")
+        busy = ("computers", account.id) in self.runtime.operations
+        address = COMPUTERS_URL + "?" + urlencode({"authuser": account.email})
+        group.add(row("Google Drive Computers", "Check the devices connected to this account.",
+                      button("Open in Drive", lambda: self.open_uri(address))))
+        if busy:
+            group.add(row("Looking for computer folders…", "Checking Drive folder metadata only."))
+        else:
+            group.add(row("Connect a computer", "Find top-level folders or paste a computer’s Drive link.",
+                          button("Find computers", lambda: self.discover_computers(account)),
+                          button("Add link", lambda: self.computer_link(account))))
+        panel.append(group)
+
+        def select(drive):
+            self.target[account.id] = drive
+            self.tab = "drive"
+            self.render()
+
+        def forget(key):
+            drive = PREFIX + key
+            if ((account.id, drive) in self.runtime.streams or self.runtime.account_busy(account)
+                    or any(task.account == account.id and task.drive == drive for task in self.store.tasks)):
+                self.toast("Stop transfers and remove workflows for this computer first.")
+                return
+            name = account.computers.pop(key)
+            if not self.app.save():
+                account.computers[key] = name
+            if self.target.get(account.id) == drive:
+                self.target.pop(account.id, None)
+            self.render()
+
+        linked = section("Linked computers")
+        for key, name in account.computers.items():
+            drive = PREFIX + key
+            item = Adw.ExpanderRow(title=name, subtitle="Computers / " + name, use_markup=False)
+            item.add_suffix(button("Browse", lambda d=drive: select(d), "suggested-action"))
+            item.add_row(row("Sync a folder", "Select an existing folder on this computer.",
+                             button("Set up", lambda d=drive: self.add_job(account, selected_drive=d))))
+            item.add_row(row("Manage connection", "Unlink keeps the files in Google Drive.",
+                             button("Open on web", lambda k=key: self.open_uri(drive_url(account.email, k))),
+                             button("Unlink", lambda k=key: forget(k))))
+            linked.add(item)
+        if account.computers:
+            panel.append(linked)
+        return panel
+
+    def computer_link(self, account):
+        field = Gtk.Entry(placeholder_text="https://drive.google.com/drive/folders/…")
+        self.confirm("Add a computer", "Paste the link for a computer in Drive.", "Check link",
+                     lambda: self.discover_computers(account, field.get_text()), extra=field)
+
+    def discover_computers(self, account, link=None):
+        def finished(results, error):
+            if error:
+                self.toast(str(error))
+                return
+            choices = {key: Gtk.CheckButton(label=name, active=link is not None)
+                       for key, name in results.items() if key not in account.computers}
+            if not choices:
+                self.toast("No additional computer folders found.")
+                return
+            content = box(spacing=8)
+            for option in choices.values():
+                content.append(option)
+
+            def save():
+                if account not in self.store.accounts:
+                    return
+                old = account.computers.copy()
+                account.computers.update({k: results[k] for k, opt in choices.items() if opt.get_active()})
+                if not self.app.save():
+                    account.computers = old
+                self.render()
+
+            self.confirm("Link existing computers", "Only select folders shown in Drive’s Computers view. "
+                         "Other parentless folders can also appear here.", "Link", save, extra=content)
+
+        self.runtime.background(("computers", account.id),
+                                lambda cmd: discover(self.runtime.engine, account, cmd, link), finished)
 
     def drive_page(self, account):
         panel = box(spacing=17)
@@ -467,7 +554,7 @@ class Window(Adw.ApplicationWindow):
                                 finished)
         waiting.present(self)
 
-    def add_job(self, account, initial="mirror"):
+    def add_job(self, account, initial="mirror", selected_drive=None):
         content = box(spacing=13)
         group = section("What should Drift Drive do?")
         modes = list(TYPES)
@@ -475,7 +562,10 @@ class Window(Adw.ApplicationWindow):
                             selected=modes.index(initial))
         group.add(kind)
         options = self.targets(account, shared=False)
-        target = Adw.ComboRow(title="Drive location", model=Gtk.StringList.new([name for _, name in options]))
+        target = Adw.ComboRow(title="Drive location", use_markup=False,
+                              model=Gtk.StringList.new([name for _, name in options]))
+        preferred = self.target.get(account.id, "") if selected_drive is None else selected_drive
+        target.set_selected(next((i for i, (key, _) in enumerate(options) if key == preferred), 0))
         group.add(target)
         content.append(group)
         remote = Gtk.Entry(placeholder_text="Folder path in Drive")
@@ -500,6 +590,11 @@ class Window(Adw.ApplicationWindow):
             }
             hint.set_text(notes[mode])
             target.set_visible(mode != "photos")
+            computer = root_id(options[target.get_selected()][0])
+            if computer and mode in ("mirror", "backup"):
+                hint.set_text(notes[mode] + " Use a path inside an existing computer folder.")
+                remote.set_placeholder_text("Existing folder in Computers")
+                return
             remote.set_placeholder_text({
                 "mirror": "Drive folder (leave blank for the root)",
                 "backup": "Destination in Drive (blank uses Drift Drive Backups)",
@@ -509,6 +604,7 @@ class Window(Adw.ApplicationWindow):
             }[mode])
 
         kind.connect("notify::selected", update)
+        target.connect("notify::selected", update)
         update()
 
         def save():
@@ -516,6 +612,9 @@ class Window(Adw.ApplicationWindow):
             cloud_path = remote.get_text().strip()
             local_path = local.get_text()
             if mode == "backup" and not cloud_path:
+                if root_id(options[target.get_selected()][0]):
+                    self.toast("Choose a folder on the computer for the backup.")
+                    return
                 device = re.sub(r"[^A-Za-z0-9._-]", "-", socket.gethostname()).strip(".") or "Computer"
                 cloud_path = f"Drift Drive Backups/{device}/{Path(local_path).name}"
             if mode == "photos":

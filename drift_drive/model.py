@@ -6,6 +6,8 @@ import re
 import tempfile
 from uuid import uuid4
 
+from .computers import ID, root_id
+
 
 def new_id():
     return uuid4().hex
@@ -36,9 +38,14 @@ class Account:
     mount: str = ""
     auto_stream: bool = False
     paused: bool = False
+    computers: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
         validated_id(self.id)
+        if not isinstance(self.computers, dict) or any(
+                not ID.fullmatch(key) or not isinstance(label, str) or not label
+                for key, label in self.computers.items()):
+            raise ValueError("Invalid computer settings.")
 
 
 @dataclass
@@ -59,7 +66,10 @@ class FolderTask:
         remote_path(self.remote)
         if self.mode not in {"mirror", "backup", "offline", "file", "photos"}:
             raise ValueError("Unknown folder workflow.")
-        if self.drive and not re.fullmatch(r"[A-Za-z0-9_-]+", self.drive):
+        if root_id(self.drive):
+            if self.mode in {"mirror", "backup"} and not self.remote:
+                raise ValueError("Choose a folder inside the computer to sync.")
+        elif self.drive and not re.fullmatch(r"[A-Za-z0-9_-]+", self.drive):
             raise ValueError("Invalid shared drive ID.")
         if self.mode in {"backup", "file", "photos"} and not self.remote:
             raise ValueError("Choose a destination or file path.")

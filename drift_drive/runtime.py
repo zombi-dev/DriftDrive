@@ -8,6 +8,7 @@ import time
 from gi.repository import GLib
 
 from .backend import Cancelled, Command, Rclone
+from .computers import root_id
 
 
 class Runtime:
@@ -120,7 +121,11 @@ class Runtime:
         label = "".join(letter if letter.isalnum() or letter in "-_." else "-"
                         for letter in (account.email or account.label))
         leaf = "My Drive" if not drive else f"Drive-{drive[:24]}"
-        return Path.home() / "Drift Drive" / f"{label[:55]}-{account.id[:8]}" / leaf
+        base = Path.home() / "Drift Drive" / f"{label[:55]}-{account.id[:8]}"
+        if folder := root_id(drive):
+            name = account.computers.get(folder, "Computer").replace("/", "-").strip(". ")
+            return base / "Computers" / f"{name[:48]}-{folder[-8:]}"
+        return base / leaf
 
     def start_stream(self, account, drive="", use_webdav=False):
         webdav = self.is_flatpak or use_webdav
