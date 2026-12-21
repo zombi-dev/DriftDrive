@@ -20,6 +20,9 @@
   <url type="bugtracker">https://github.com/zombi-dev/DriftDrive/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.0" date="2026-12-06" type="development">
+      <description><p>Link existing Google Computers, pin offline files and use Dolphin status and sharing actions.</p></description>
+    </release>
     <release version="0.1.0" date="2026-12-06" type="development">
       <description><p>Preview of Drive streaming, mirroring and folder backups on Linux.</p></description>
     </release>
