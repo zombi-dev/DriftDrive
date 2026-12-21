@@ -1,6 +1,6 @@
 # Installer evidence and compatibility
 
-The Windows and macOS downloads were both identified as Google Drive 134.0.1.0. The investigation ran entirely on CachyOS and used static inspection. No original installer or installed client was executed. The Linux app was implemented independently against documented Google services and Linux desktop interfaces.
+The Windows and macOS downloads were both identified as Google Drive 134.0.1.0. Both installers were examined statically on CachyOS. The Linux app was implemented independently against documented Google services and Linux desktop interfaces.
 
 ## Windows installer
 
@@ -41,6 +41,17 @@ Workflow sources [Google Drive for desktop](https://support.google.com/drive/ans
 - The private builds include the app registration. User access and refresh tokens stay in the local account directory. Keep private builds out of public downloads.
 
 Computer discovery uses the supported [folder resources](https://developers.google.com/workspace/drive/api/reference/rest/v3/files) and [rclone root folder selection](https://rclone.org/drive/#root-folder-id). Parentless folders can include other items. Confirm device identity in the Google Drive web view before linking. The [Photos Library API](https://developers.google.com/photos/library/guides/manage-albums) limits operations to app-created content.
+
+### New computer registration
+
+Registration requires a new entry in the signed-in [Google Drive Computers view](https://drive.google.com/drive/computers). A successful folder creation response alone cannot establish registration.
+
+- The published [Drive v2](https://developers.google.com/workspace/drive/api/reference/rest/v2) and [Drive v3](https://developers.google.com/workspace/drive/api/reference/rest/v3) discovery documents we checked contained 75 and 64 methods respectively. Neither described a computer registration operation. The web view offered folder creation and uploads but no action to register a device.
+- A separate local Windows build (131.0.2.0) contained the strings `CreateMachineRoot` and `PersistMachineRootID`. These indicate a distinct concept in the desktop client. They do not establish a callable public method. An isolated offline Wine startup test stopped before sign-in and provided no registration evidence.
+- A [historical rclone report](https://github.com/rclone/rclone/issues/1773) mentioned `folderFeatures` with a `machineRoot` value. With the preview's own OAuth registration, reading a known computer's ID and MIME type succeeded. Both public API versions returned HTTP 400 for the historical field.
+- In a single authorized test, [files.insert](https://developers.google.com/workspace/drive/api/reference/rest/v2/files/insert) accepted a private empty folder with the historical field. A read-back of the preallocated ID showed My Drive as its parent. The Computers page still had the same two devices. After checking its ID, ownership and empty contents, we moved only the test folder to Trash and verified its trash status.
+
+The Linux client can connect to existing computers. New registration remains unavailable through the interfaces tested. The preview does not create a substitute entry.
 
 ## Distribution
 
