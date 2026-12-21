@@ -119,6 +119,27 @@ class DriveTests(unittest.TestCase):
             self.store.add_task(FolderTask(self.account.id, 'backup', str(nested), 'Backups/test'))
 
     @unittest.skipUnless(shutil.which('rclone'), 'requires rclone')
+    def test_drive_backend_accepts_desktop_shortcuts_offline(self):
+        # An alias remote skips Google's export-format validation. Initialise
+        # the real backend with a known root and no network access instead.
+        self.store.write_private(self.store.remote_config(self.account.id),
+                                 '[drive]\ntype = drive\nroot_folder_id = root\n'
+                                 'client_id = fixture.apps.googleusercontent.com\n'
+                                 'client_secret = fixture\n'
+                                 'token = {"access_token":"fixture","token_type":"Bearer",'
+                                 '"expiry":"2099-01-01T00:00:00Z"}\n')
+        engine = Rclone(self.store)
+        engine.env.update(HTTPS_PROXY='http://127.0.0.1:1', NO_PROXY='')
+        with patch.object(engine, 'query') as query:
+            engine.lookup(self.account.id, '', '', Command())
+        args = query.call_args.args[0]
+        options = args[args.index('--stat') + 1:]
+        self.assertEqual(options[options.index('--drive-export-formats') + 1], 'desktop')
+        result = engine.query(engine.argv(self.account.id, 'rc', '--loopback',
+                                          'operations/fsinfo', 'fs=drive:', *options), limit=5)
+        self.assertTrue(result['Features']['About'])
+
+    @unittest.skipUnless(shutil.which('rclone'), 'requires rclone')
     def test_mirror_push_pull_and_access_guard(self):
         self.store.accounts = [self.account]
         self.store.write_private(self.store.remote_config(self.account.id),
@@ -167,6 +188,8 @@ class DriveTests(unittest.TestCase):
         (self.cloud / 'existing.txt').write_text('streamed')
         stream = Rclone(self.store).stream(self.account, '', None, webdav=True)
         try:
+            args = stream.process.args
+            self.assertEqual(args[args.index('--drive-export-formats') + 1], 'desktop')
             deadline = monotonic() + 5
             while not stream.ready and stream.process.poll() is None and monotonic() < deadline:
                 sleep(0.05)

@@ -21,6 +21,7 @@ from .oauth import DRIVE_SCOPE, PHOTOS_SCOPES, account_profile, authorize, load_
 
 
 MIN_RCLONE = (1, 76)
+DRIVE_SHORTCUT_FLAGS = ("--drive-export-formats", "desktop")
 DAV_PORT = re.compile(r"https?://127\.0\.0\.1:(\d+)")
 LIMITED_EXTENSIONS = ("jpg,jpeg,png,webp,gif,heic,heif,tif,tiff,avif,dng,mp4,mov,m4v,avi,"
                       "mkv,webm,mts,m2ts,3gp,mpg,mpeg")
@@ -127,7 +128,7 @@ class Rclone:
 
     def lookup(self, account_id, path, drive, command):
         return self.query(self.argv(account_id, "lsjson", f"drive:{remote_path(path)}", "--stat",
-                                    *self.drive_flags(drive), "--drive-export-formats", "link.desktop"),
+                                    *self.drive_flags(drive), *DRIVE_SHORTCUT_FLAGS),
                           command)
 
     @staticmethod
@@ -244,7 +245,7 @@ class Stream:
                    "--vfs-cache-max-size", f"{engine.store.cache_gib}G", "--vfs-cache-max-age", "168h",
                    "--dir-cache-time", "5m", "--poll-interval", "30s", "--log-level", "INFO",
                    "--rc", "--rc-addr", f"unix://{self.socket_path}", "--rc-no-auth", "--umask", "077",
-                   "--drive-export-formats", "link.desktop", "--drive-use-trash",
+                   *DRIVE_SHORTCUT_FLAGS, "--drive-use-trash",
                    *engine.drive_flags(drive)]
         if drive == "shared-with-me":
             options += ["--read-only"]
